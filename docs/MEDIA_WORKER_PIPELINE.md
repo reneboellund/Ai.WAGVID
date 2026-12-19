@@ -2,6 +2,27 @@
 
 Ai.WAGVID media preparation is content-addressed, VFR-safe and fail-closed. Ordinary CI uses fake command runners; it does not run FFprobe/FFmpeg against real video.
 
+## Import and review
+
+Choose **Analyser → Upload video** to associate a recording with an active
+gymnast and optionally a matching routine. Import checks the size, SHA-256,
+known usage restrictions and any existing camera references for the routine.
+The operator is responsible for rights on new material. A verified web import
+queues preparation immediately. Existing stored originals can be queued from
+the same list. Search by gymnast, license, event or filename to narrow that list.
+
+The review page shows job progress, diagnostic metadata and retry controls.
+The browser references the original for annotations. Frame numbers are
+zero-based throughout. The timeline API retains the original timestamps and
+adds playback seconds relative to the container start for seeking. Playback
+precision depends on the browser and codec. Each annotation keeps the actual
+source ticks, stream, time base and digest. The separately signed MP4 proxy
+is for viewing. A grant for it cannot authorize the original.
+
+Reviewers can resolve pending annotations and finish media review without
+creating a score. A new media preparation does not supersede an earlier
+confirmed result in a KIGA export.
+
 ## Django worker
 
 Apply the additive 0023 migration with the regular Django migration process.
@@ -65,7 +86,10 @@ Publication/provider failures must leave the local verified set intact and retry
 
 ## Validation boundary
 
-The branch is implementation groundwork, not a claim of codec/platform acceptance. Milestone validation still needs representative MP4/MOV, VFR, missing-audio, long-GOP and damaged-media samples on the intended worker images, plus actual object-store publication and Django persistence integration. Those tests should be batched once the worker integration boundary is ready rather than repeatedly transcoding during intermediate development.
+A short synthetic H.264 clip exercised upload, the real FFprobe/FFmpeg worker,
+Django publication, signed partial proxy access and annotation review on Windows.
+Representative competition media, VFR, long GOPs, damaged inputs, calibration,
+device behaviour and remote providers still need separate acceptance evidence.
 
 New worker artifacts retain the FFprobe video stream time base and original integer
 frame timestamps for the canonical timeline importer. Video selection uses the

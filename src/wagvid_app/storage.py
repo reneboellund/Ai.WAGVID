@@ -103,17 +103,26 @@ class LocalObjectStore:
     def append_chunk(self, key: str, source: BinaryIO, *, offset: int, max_bytes: int) -> int:
         destination = self._io_path(self._path(key))
         destination.parent.mkdir(parents=True, exist_ok=True)
-        current_size = destination.stat().st_size if destination.exists() else 0
-        if offset != current_size:
-            raise ValueError(f"Expected offset {current_size}, received {offset}")
-        written = 0
-        with destination.open("ab") as target:
-            while chunk := source.read(min(1024 * 1024, max_bytes - written + 1)):
-                written += len(chunk)
-                if written > max_bytes:
-                    raise ValueError("Chunk exceeds configured maximum")
-                target.write(chunk)
-        return current_size + written
+        if offset < 0 or max_bytes < 1:
+            raise ValueError("Invalid chunk bounds")
+        payload = source.read(max_bytes + 1)
+        if not payload or len(payload) > max_bytes:
+            raise ValueError("Invalid chunk size")
+        with destination.open("a+b") as target:
+            target.seek(0, os.SEEK_END)
+            current = target.tell()
+            if offset < current:
+                # The last write may have reached disk before the database checkpoint.
+                target.seek(offset)
+                overlap = target.read(len(payload))
+                if not payload.startswith(overlap) or offset + len(payload) < current:
+                    raise ValueError(f"Expected offset {current}, received {offset}")
+                payload = payload[len(overlap):]
+            elif offset != current:
+                raise ValueError(f"Expected offset {current}, received {offset}")
+            target.seek(0, os.SEEK_END)
+            target.write(payload)
+        return current + len(payload)
 
     def finalize_partial(
         self,

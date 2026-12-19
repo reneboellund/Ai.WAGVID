@@ -8,12 +8,13 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import DatabaseError
-from django.db.models import Case, IntegerField, Q, Value, When
+from django.db.models import Case, IntegerField, OuterRef, Q, Subquery, Value, When
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
+from .annotation_operations import latest_annotations
 from .backup_recovery import create_backup_plan, restore_preflight, verify_backup
 from .device_operations import DeviceOperationError, create_pairing_offer, enqueue_device_command
 from .forms import (
@@ -31,6 +32,8 @@ from .kiga import commit_kiga_record, preview_kiga_record
 from .kiga_exports import export_kiga_routine
 from .learning_exports import reviewed_score_labels
 from .master_data import archive_gymnast, merge_gymnasts
+from .media_processing import MEDIA_PROFILE, MEDIA_SCOPE
+from .media_views import can_prepare_media
 from .models import (
     AnalysisJob,
     DeductionCandidate,
@@ -420,6 +423,25 @@ def analyses(request):
             | Q(media__gymnast__license_number__icontains=query)
             | Q(media__routine__event__name__icontains=query)
         )
+    latest_preparation = AnalysisJob.objects.filter(
+        media_id=OuterRef("pk"), organization=organization, model_profile=MEDIA_PROFILE,
+        scope=MEDIA_SCOPE,
+    ).order_by("-revision").values("state")[:1]
+    stored = organization.media.filter(state=MediaAsset.State.STORED).exclude(
+        object_key=""
+    ).exclude(sha256="").alias(preparation_state=Subquery(latest_preparation)).filter(
+        Q(preparation_state__isnull=True)
+        | Q(preparation_state__in=[AnalysisJob.State.CANCELLED, AnalysisJob.State.FAILED_TERMINAL])
+    )
+    if apparatus:
+        stored = stored.filter(routine__apparatus=apparatus)
+    if media_kind in MediaAsset.Kind.values:
+        stored = stored.filter(kind=media_kind)
+    if query:
+        stored = stored.filter(
+            Q(gymnast__display_name__icontains=query) | Q(gymnast__license_number__icontains=query)
+            | Q(routine__event__name__icontains=query) | Q(original_filename__icontains=query)
+        )
     jobs = jobs.order_by(
         Case(
             When(state=AnalysisJob.State.NEEDS_REVIEW, then=Value(0)),
@@ -435,6 +457,8 @@ def analyses(request):
         {
             "organization": organization,
             "jobs": jobs,
+            "can_prepare": can_prepare_media(request.user, organization),
+            "stored_videos": stored.select_related("gymnast").order_by("-recorded_at"),
             "filters": {"state": state, "apparatus": apparatus, "kind": media_kind, "q": query},
             "state_choices": AnalysisJob.State.choices,
             "apparatus_choices": Routine.Apparatus.choices,
@@ -484,7 +508,14 @@ def analysis_review(request, job_id):
             "result": result,
             "deductions": deductions,
             "annotations": annotations,
+            "latest_ids": {item.id for item in latest_annotations(job)},
+            "can_review": _can_review(request, organization),
             "annotation_kinds": EvidenceAnnotationRevision.Kind.choices,
+            "media_job": job.model_profile == MEDIA_PROFILE and job.scope == MEDIA_SCOPE,
+            "can_prepare": can_prepare_media(request.user, organization),
+            "preparation": job.media.preparations.filter(
+                source_sha256=job.media.sha256
+            ).order_by("-created_at").first(),
             "score_review_form": ScoreComparisonReviewForm(),
         },
     )
@@ -828,6 +859,7 @@ def _can_review(request, organization):
             Membership.Role.SYSTEM_ADMIN,
             Membership.Role.ORGANIZATION_ADMIN,
             Membership.Role.REVIEWER,
+            Membership.Role.DOMAIN_REVIEWER,
         ],
     ).exists()
 

@@ -6,7 +6,7 @@ from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.views.decorators.http import require_POST
 
-from .annotation_operations import create_annotation_revision, revise_annotation
+from .annotation_operations import create_annotation_revision, latest_annotations, revise_annotation
 from .models import AnalysisJob, EvidenceAnnotationRevision
 from .views import active_organization
 
@@ -77,15 +77,8 @@ def annotation_export(request, job_id):
         pk=job_id,
         organization=organization,
     )
-    latest_by_root = {}
-    for item in job.annotation_revisions.select_related("parent", "created_by"):
-        root_id = item.parent_id or item.id
-        current = latest_by_root.get(root_id)
-        if current is None or item.revision > current.revision:
-            latest_by_root[root_id] = item
     latest = [
-        item
-        for item in latest_by_root.values()
+        item for item in latest_annotations(job)
         if item.state == EvidenceAnnotationRevision.State.ACCEPTED
     ]
     payload = {

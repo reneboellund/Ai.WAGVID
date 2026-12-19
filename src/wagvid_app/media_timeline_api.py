@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from math import isfinite
 
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
@@ -35,17 +36,29 @@ def media_timeline(request, media_id):
         return JsonResponse(
             {"error": "canonical-timeline-invalid", "detail": str(error)}, status=409
         )
+    prepared = media.preparations.filter(
+        source_sha256=media.sha256, timeline_digest=timeline.digest
+    ).order_by("-created_at").first()
+    start = prepared.diagnostics.get("video", {}).get("start_time") if prepared else None
+    try:
+        origin = float(start)
+        if not isfinite(origin):
+            raise ValueError
+    except (TypeError, ValueError):
+        origin = timeline.timestamp_s(0)
     payload = {
         "schema": "ai.wagvid.canonical-timeline-api.v1",
         "source_sha256": timeline.source_sha256,
         "timeline_digest": timeline.digest,
         "stream_index": timeline.stream_index,
         "time_base": str(timeline.time_base),
+        "playback_origin_s": origin,
         "diagnostics": asdict(timeline.diagnostics),
         "frames": [
             {
                 "frame_index": frame.frame_index,
                 "timestamp_s": timeline.timestamp_s(frame.frame_index),
+                "playback_s": max(0.0, timeline.timestamp_s(frame.frame_index) - origin),
                 "pts": frame.pts,
                 "dts": frame.dts,
                 "key_frame": frame.key_frame,

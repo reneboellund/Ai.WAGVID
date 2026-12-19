@@ -1,6 +1,5 @@
 import io
 import json
-import mimetypes
 import re
 from datetime import datetime
 from pathlib import PurePosixPath
@@ -24,6 +23,7 @@ from .device_operations import (
     poll_device_commands,
     update_device_heartbeat,
 )
+from .ingest import register_upload
 from .media_processing import queue_media_review
 from .models import (
     Device,
@@ -288,12 +288,9 @@ def upload_open(request: HttpRequest) -> JsonResponse:
             raise ValueError("invalid media kind")
         if not re.fullmatch(r"[0-9a-fA-F]{64}", upload_request.expected_sha256):
             raise ValueError("invalid checksum")
-        if not upload_request.local_filename:
-            raise ValueError("filename is required")
-        session, created = open_upload(device.organization, upload_request)
-        if created:
-            session.device = device
-            session.save(update_fields=["device", "updated_at"])
+        if not filename or len(filename) > 255 or filename == ".." or ":" in filename:
+            raise ValueError("valid filename is required")
+        session, created = open_upload(device.organization, upload_request, device=device)
     except (KeyError, TypeError, ValueError, Gymnast.DoesNotExist, json.JSONDecodeError) as error:
         return JsonResponse({"error": "invalid-upload-request", "detail": str(error)}, status=400)
     return JsonResponse(
@@ -309,26 +306,33 @@ def upload_open(request: HttpRequest) -> JsonResponse:
 
 @csrf_exempt
 @require_http_methods(["PUT"])
+@transaction.atomic
 def upload_chunk(request: HttpRequest, upload_id: UUID) -> JsonResponse:
     device = authenticate_device(request)
     if not device:
         return unauthorized()
     session = get_object_or_404(
-        UploadSession,
+        UploadSession.objects.select_for_update(),
         pk=upload_id,
         organization=device.organization,
         device=device,
     )
     try:
         offset = int(request.headers["X-Upload-Offset"])
-        if len(request.body) > settings.WAGVID_MAX_CHUNK_BYTES:
-            raise ValueError("chunk too large")
+        if session.state not in {UploadSession.State.OPEN, UploadSession.State.UPLOADING}:
+            raise ValueError("upload is no longer writable")
+        if offset != session.received_bytes:
+            raise ValueError(f"Expected offset {session.received_bytes}")
+        limit = min(settings.WAGVID_MAX_CHUNK_BYTES, session.expected_bytes - offset)
+        payload = request.read(limit + 1)
+        if not payload or len(payload) > limit:
+            raise ValueError("invalid upload chunk size")
         key = f"uploads/{device.organization_id}/{session.id}.partial"
         received = LocalObjectStore().append_chunk(
             key,
-            io.BytesIO(request.body),
+            io.BytesIO(payload),
             offset=offset,
-            max_bytes=settings.WAGVID_MAX_CHUNK_BYTES,
+            max_bytes=limit,
         )
         checkpoint_upload(session.id, received)
     except (KeyError, TypeError, ValueError) as error:
@@ -370,30 +374,7 @@ def upload_finalize(request: HttpRequest, upload_id: UUID) -> JsonResponse:
         session.last_error = str(error)
         session.save(update_fields=["state", "last_error", "updated_at"])
         return JsonResponse({"error": "upload-verification-failed"}, status=409)
-    media = MediaAsset.objects.create(
-        organization=session.organization,
-        gymnast=session.gymnast,
-        device=device,
-        kind=session.kind,
-        state=MediaAsset.State.STORED,
-        object_key=stored.key,
-        sha256=stored.sha256,
-        original_filename=session.local_filename,
-        content_type=mimetypes.guess_type(session.local_filename)[0] or "application/octet-stream",
-        size_bytes=stored.size,
-        recorded_at=session.recorded_at,
-        original_retained=True,
-    )
-    session.state = UploadSession.State.COMPLETED
-    session.received_bytes = stored.size
-    session.object_key = stored.key
-    session.save(update_fields=["state", "received_bytes", "object_key", "updated_at"])
-    session.organization.audit_events.create(
-        action="upload.completed",
-        object_type="media-asset",
-        object_id=str(media.id),
-        metadata={"device_id": str(device.id), "capture_id": str(session.capture_id)},
-    )
+    media = register_upload(session, stored)
     if settings.WAGVID_PREPARE_UPLOADS:
         queue_media_review(media)
     return JsonResponse({"media_id": str(media.id), "state": session.state}, status=201)

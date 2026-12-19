@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from .models import AnalysisResult, Routine, ScoreComparisonReview
+from .models import AnalysisJob, AnalysisResult, Routine, ScoreComparisonReview
 
 
 def _number(value: Decimal | None) -> float | None:
@@ -19,35 +19,39 @@ def export_kiga_routine(routine: Routine) -> dict:
     official = routine.official_versions.first()
     if not official:
         raise ValueError("KIGA export requires a versioned official result")
-    job = routine.media.order_by("-recorded_at").first()
-    analysis = None
-    if job:
-        analysis_job = job.analysis_jobs.select_related("result").order_by("-revision").first()
-        result = getattr(analysis_job, "result", None) if analysis_job else None
-        if result and result.state in {
-            AnalysisResult.State.HUMAN_CONFIRMED,
-            AnalysisResult.State.PANEL_CONFIRMED,
-            AnalysisResult.State.FROZEN,
-        }:
-            analysis = {
-                "analysis_id": str(analysis_job.id),
-                "state": result.state.upper().replace("-", "_"),
-                "ai_frozen_at": (result.frozen_at or result.updated_at).isoformat(),
-                "official_result_revealed_at": routine.official_frozen_at.isoformat()
-                if routine.official_frozen_at
-                else None,
-                "difference": (
-                    _number(result.proposed_final_score - routine.official_final_score)
-                    if result.proposed_final_score is not None
-                    and routine.official_final_score is not None
-                    else None
-                ),
-            }
-    review = (
-        ScoreComparisonReview.objects.filter(result__analysis_job__media__routine=routine)
-        .select_related("reviewer")
+    analysis_job = (
+        AnalysisJob.objects.filter(
+            organization=routine.organization, media__routine=routine,
+            media__organization=routine.organization, media__gymnast=routine.gymnast,
+            result__state__in=[
+                AnalysisResult.State.HUMAN_CONFIRMED,
+                AnalysisResult.State.PANEL_CONFIRMED,
+                AnalysisResult.State.FROZEN,
+            ],
+        )
+        .select_related("result")
+        .order_by("-media__recorded_at", "-revision", "-created_at", "-pk")
         .first()
     )
+    analysis = None
+    review = None
+    if analysis_job:
+        result = analysis_job.result
+        analysis = {
+            "analysis_id": str(analysis_job.id),
+            "state": result.state.upper().replace("-", "_"),
+            "ai_frozen_at": (result.frozen_at or result.updated_at).isoformat(),
+            "official_result_revealed_at": routine.official_frozen_at.isoformat()
+            if routine.official_frozen_at
+            else None,
+            "difference": (
+                _number(result.proposed_final_score - routine.official_final_score)
+                if result.proposed_final_score is not None
+                and routine.official_final_score is not None
+                else None
+            ),
+        }
+        review = result.score_reviews.order_by("-created_at", "-pk").first()
     review_map = {
         ScoreComparisonReview.Decision.OFFICIAL_CONFIRMED: "official_confirmed",
         ScoreComparisonReview.Decision.AI_DISCREPANCY_SUPPORTED: "ai_supported",

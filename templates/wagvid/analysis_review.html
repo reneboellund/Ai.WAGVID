@@ -8,6 +8,47 @@
   <div class="page-actions"><a class="button" href="{% url 'analyses' %}"><svg><use href="#i-arrow"/></svg>Til analysekø</a>{% if result.state == 'frozen' %}<form method="post" action="{% url 'score-report-generate' job.id %}">{% csrf_token %}<button class="button button-primary">Generér scoreverifikation</button></form>{% endif %}<span class="status-badge {% if job.state == 'needs-review' %}warning{% elif job.state == 'completed' %}{% else %}info{% endif %}">{{ job.get_state_display }}</span></div>
 </section>
 
+{% if preparation %}
+<section class="surface surface-pad" style="margin-bottom:18px">
+  <header class="section-head">
+    <div><h2>Optagelse</h2>
+      <p>{{ preparation.diagnostics.video.width }} × {{ preparation.diagnostics.video.height }} · {{ preparation.diagnostics.video.codec|upper }}
+      · {{ preparation.diagnostics.frame_count }} frames · {{ preparation.diagnostics.duration_s|floatformat:2 }} s
+      {% if preparation.diagnostics.effective_fps %} · {{ preparation.diagnostics.effective_fps|floatformat:2 }} fps{% endif %}
+      {% if preparation.diagnostics.variable_frame_rate %} · Variabel billedhastighed{% endif %}</p>
+    </div>
+    <div class="page-actions">
+      <form method="post" target="_blank" rel="noopener" action="{% url 'media-object-grant' job.media.id %}">
+        {% csrf_token %}<input type="hidden" name="variant" value="proxy"><input type="hidden" name="open" value="1">
+        <button class="button" type="submit">Åbn visningskopi</button>
+      </form>
+      {% if media_job and can_review and job.state == "needs-review" %}
+      <form method="post" action="{% url 'media-review-complete' job.id %}">
+        {% csrf_token %}<button class="button button-primary" type="submit">Afslut videoreview</button>
+      </form>
+      {% endif %}
+    </div>
+  </header>
+  {% if preparation.diagnostics.suspected_gap_indices or preparation.diagnostics.duplicate_timestamp_indices %}
+    <p class="status-badge warning">{{ preparation.diagnostics.suspected_gap_indices|length }} mulige tidsbrud · {{ preparation.diagnostics.duplicate_timestamp_indices|length }} gentagne tidsstempler</p>
+  {% endif %}
+</section>
+{% elif media_job %}
+<section class="surface surface-pad" style="margin-bottom:18px">
+  <div class="toolbar">
+    {% if job.state == "queued" or job.state == "running" %}
+    <span data-media-progress="{% url 'api-analysis-detail' job.id %}" aria-live="polite">{{ job.get_state_display }} · {{ job.progress_percent }} %</span>
+    {% else %}<span>{{ job.get_state_display }} · {{ job.error_code }}</span>{% endif %}
+    {% if can_prepare and job.state == "failed-retryable" %}
+      <form method="post" action="{% url 'video-retry' job.id %}">{% csrf_token %}<button class="button" type="submit">Prøv igen</button></form>
+    {% endif %}
+  </div>
+</section>
+{% elif can_prepare and job.media.state == "stored" and job.media.object_key %}
+<form class="page-actions" method="post" action="{% url 'video-prepare' job.media.id %}">
+  {% csrf_token %}<button class="button" type="submit">Klargør tidslinje og visningskopi</button>
+</form>
+{% endif %}
 <section class="surface surface-pad" data-evidence-workspace data-timeline-url="{% url 'media-timeline' job.media.id %}">
   <header class="section-head"><div><h2>Source evidence</h2><p>Immutable original · {{ job.media.original_filename|default:"video" }} · SHA-256 {{ job.media.sha256|slice:":12" }}…</p></div><span class="status-badge {% if job.media.state == 'stored' %}{% else %}warning{% endif %}">{{ job.media.get_state_display }}</span></header>
   {% if job.media.state == 'stored' and job.media.object_key and job.media.sha256 %}
@@ -81,8 +122,14 @@
     <div class="field-group"><label>Kommentar</label><textarea name="comment" placeholder="Observation og begrundelse"></textarea></div>
     <div class="page-actions"><button class="button button-primary" type="submit"><svg><use href="#i-check"/></svg>Gem immutable revision</button></div>
   </form>
-  <div class="activity-list" style="margin-top:18px">{% for annotation in annotations %}<article class="surface" style="padding:16px"><div class="activity-item"><span class="activity-icon"><svg><use href="#i-analysis"/></svg></span><span class="activity-copy"><strong>{{ annotation.get_kind_display }} · {{ annotation.label }}</strong><small>Frame {{ annotation.start_frame_index }}–{{ annotation.end_frame_index }} · revision {{ annotation.revision }} · {{ annotation.get_state_display }} · timeline {{ annotation.timeline_digest|slice:":12" }}…{% if annotation.rule_reference %} · {{ annotation.rule_reference }}{% endif %}</small><small>{{ annotation.created_by }} · {{ annotation.comment|default:"Ingen kommentar" }}</small></span><time class="activity-time">{{ annotation.created_at|date:"d.m.Y H:i" }}</time></div><form method="post" action="{% url 'annotation-revise' annotation.id %}" class="form-stack" style="margin-top:12px">{% csrf_token %}<div class="filter-grid"><div class="field-group"><label>Ny status</label><div class="select-wrap"><select name="state"><option value="submitted">Til review</option><option value="accepted">Godkendt</option><option value="rejected">Afvist</option></select><svg><use href="#i-chevron"/></svg></div></div><div class="field-group"><label>Rettet label (valgfri)</label><input name="label" placeholder="{{ annotation.label }}"></div></div><div class="field-group"><label>Revisionsbegrundelse</label><input name="comment" required placeholder="Hvorfor status eller label ændres"></div><button class="button" type="submit">Gem ny revision</button></form></article>{% empty %}<div class="empty-state"><h3>Ingen annotationer endnu</h3><p>Åbn videoen, vælg start og slut og gem den første canonical annotation.</p></div>{% endfor %}</div>
+  <div class="activity-list" style="margin-top:18px">{% for annotation in annotations %}<article class="surface" style="padding:16px"><div class="activity-item"><span class="activity-icon"><svg><use href="#i-analysis"/></svg></span><span class="activity-copy"><strong>{{ annotation.get_kind_display }} · {{ annotation.label }}</strong><small>Frame {{ annotation.start_frame_index }}–{{ annotation.end_frame_index }} · revision {{ annotation.revision }} · {{ annotation.get_state_display }} · timeline {{ annotation.timeline_digest|slice:":12" }}…{% if annotation.rule_reference %} · {{ annotation.rule_reference }}{% endif %}</small><small>{{ annotation.created_by }} · {{ annotation.comment|default:"Ingen kommentar" }}</small></span><time class="activity-time">{{ annotation.created_at|date:"d.m.Y H:i" }}</time></div>
+    <div class="page-actions">
+      <button class="button" type="button" data-seek-frame="{{ annotation.start_frame_index }}" data-timeline-digest="{{ annotation.timeline_digest }}">Vis start</button>
+      <button class="button" type="button" data-seek-frame="{{ annotation.end_frame_index }}" data-timeline-digest="{{ annotation.timeline_digest }}">Vis slut</button>
+    </div>
+    {% if annotation.id in latest_ids %}
+    <form method="post" action="{% url 'annotation-revise' annotation.id %}" class="form-stack" style="margin-top:12px">{% csrf_token %}<div class="filter-grid"><div class="field-group"><label>Ny status</label><div class="select-wrap"><select name="state"><option value="submitted">Til review</option>{% if can_review %}<option value="accepted">Godkendt</option><option value="rejected">Afvist</option>{% endif %}</select><svg><use href="#i-chevron"/></svg></div></div><div class="field-group"><label>Rettet label (valgfri)</label><input name="label" placeholder="{{ annotation.label }}"></div></div><div class="field-group"><label>Revisionsbegrundelse</label><input name="comment" required placeholder="Hvorfor status eller label ændres"></div><button class="button" type="submit">Gem ny revision</button></form>{% endif %}</article>{% empty %}<div class="empty-state"><h3>Ingen annotationer endnu</h3><p>Åbn videoen, vælg start og slut og gem den første canonical annotation.</p></div>{% endfor %}</div>
 </section>
-{% if not result %}<section class="surface" style="margin-top:18px"><div class="empty-state"><span class="empty-visual"><svg><use href="#i-analysis"/></svg></span><h3>Resultat ikke klar endnu</h3><p>Analysejobbet har endnu intet reviewbart resultat.</p><a class="button" href="{% url 'analyses' %}">Tilbage til analysekøen</a></div></section>{% endif %}
+{% if not result and not media_job %}<section class="surface" style="margin-top:18px"><div class="empty-state"><span class="empty-visual"><svg><use href="#i-analysis"/></svg></span><h3>Resultat ikke klar endnu</h3><p>Analysejobbet har endnu intet reviewbart resultat.</p><a class="button" href="{% url 'analyses' %}">Tilbage til analysekøen</a></div></section>{% endif %}
 <script src="{% static 'wagvid/evidence-review.js' %}" defer></script>
 {% endblock %}

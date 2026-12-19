@@ -73,33 +73,27 @@ class UploadRequest:
 
 
 @transaction.atomic
-def open_upload(organization: Organization, request: UploadRequest) -> tuple[UploadSession, bool]:
-    existing = UploadSession.objects.filter(
-        organization=organization, idempotency_key=request.idempotency_key
-    ).first()
-    if existing:
-        same_request = (
-            existing.capture_id == request.capture_id
-            and existing.expected_bytes == request.expected_bytes
-            and existing.expected_sha256 == request.expected_sha256
-            and existing.gymnast_id == request.gymnast.id
-            and existing.kind == request.kind
-        )
-        if not same_request:
-            raise ValueError("Idempotency key was reused with a different upload")
-        return existing, False
-    session = UploadSession.objects.create(
-        organization=organization,
-        capture_id=request.capture_id,
-        idempotency_key=request.idempotency_key,
-        local_filename=request.local_filename,
-        expected_bytes=request.expected_bytes,
-        expected_sha256=request.expected_sha256,
-        gymnast=request.gymnast,
-        kind=request.kind,
-        recorded_at=request.recorded_at,
+def open_upload(
+    organization: Organization, request: UploadRequest, *, device=None
+) -> tuple[UploadSession, bool]:
+    if request.gymnast.organization_id != organization.pk or (
+        device and device.organization_id != organization.pk
+    ):
+        raise ValueError("Upload belongs to a different organization")
+    if not request.idempotency_key or len(request.idempotency_key) > 160:
+        raise ValueError("Invalid upload request key")
+    fields = {
+        "capture_id": request.capture_id, "local_filename": request.local_filename,
+        "expected_bytes": request.expected_bytes, "expected_sha256": request.expected_sha256,
+        "gymnast": request.gymnast, "kind": request.kind, "recorded_at": request.recorded_at,
+        "device": device,
+    }
+    session, created = UploadSession.objects.select_for_update().get_or_create(
+        organization=organization, idempotency_key=request.idempotency_key, defaults=fields,
     )
-    return session, True
+    if not created and any(getattr(session, field) != value for field, value in fields.items()):
+        raise ValueError("Idempotency key was reused with a different upload")
+    return session, created
 
 
 @transaction.atomic

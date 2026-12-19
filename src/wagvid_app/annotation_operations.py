@@ -45,6 +45,8 @@ def create_annotation_revision(
         raise ValueError("annotation kind/state is invalid")
     if state in {EvidenceAnnotationRevision.State.ACCEPTED, EvidenceAnnotationRevision.State.REJECTED}:
         _require_annotation_reviewer(actor, job.organization)
+    if len(label.strip()) > 240 or len(rule_reference.strip()) > 240:
+        raise ValueError("Label og regelreference må hver højst være 240 tegn.")
     if not label.strip():
         raise ValueError("annotation label is required")
     canonical = timeline or load_media_timeline(job.media)
@@ -64,6 +66,8 @@ def create_annotation_revision(
     revision = 1 if root is None else (root.revisions.aggregate(value=Max("revision"))["value"] or 1) + 1
     start = canonical.frames[start_frame_index]
     end = canonical.frames[end_frame_index]
+    if end.best_effort_timestamp < start.best_effort_timestamp:
+        raise ValueError("Tidsstemplerne i intervallet er ikke i rækkefølge.")
     value = EvidenceAnnotationRevision.objects.create(
         organization=job.organization,
         analysis_job=job,
@@ -125,3 +129,15 @@ def revise_annotation(*, annotation, actor, state: str, label: str = "", comment
         rule_reference=annotation.rule_reference,
         comment=comment,
     )
+
+
+def latest_annotations(job):
+    """Return one current revision per evidence item in chronological order."""
+    latest = {}
+    for item in job.annotation_revisions.select_related("parent", "created_by"):
+        key = item.parent_id or item.pk
+        if key not in latest or item.revision > latest[key].revision:
+            latest[key] = item
+    return sorted(latest.values(), key=lambda item: (
+        item.start_frame_index, item.end_frame_index, str(item.parent_id or item.pk)
+    ))
