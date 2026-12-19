@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Rapport · Ai.WAGVID{% endblock %}
+{% block breadcrumb %}Rapporter / {{ report.get_kind_display }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div><p class="eyebrow">Revision {{ report.revision }} · {{ report.generated_at|date:"d.m.Y H:i" }}</p>
+    <h1>{{ report.get_kind_display }}</h1>
+    <p>{{ report.gymnast.display_name|default:"—" }} · {{ report.event.name|default:"—" }} · {{ report.generated_by.username }}</p>
+    {% if origin == "reviewed-evidence" %}<p>Beregnet fra godkendte annotationer</p>
+    {% elif origin == "import" %}<p>Importeret resultat</p>{% endif %}
+  </div>
+  <div class="page-actions">
+    <a class="button button-primary" href="{% url 'report-json' report.id %}">Download JSON</a>
+    {% if report.analysis_job %}<a class="button" href="{% url 'analysis-review' report.analysis_job_id %}">Åbn evidens</a>{% endif %}
+  </div>
+</section>
+{% if report.payload.score_ledger.coverage == "difficulty-only" %}
+<section class="surface surface-pad">
+  <h2>Delrapport · låst D-score</h2>
+  <p>Rekonstrueret D-score {{ report.payload.scores.reconstructed.d }} · Officiel D-score {{ report.payload.scores.official.d|default:"—" }}</p>
+  <p>E-score, neutrale fradrag og samlet karakter er ikke beregnet.</p>
+</section>
+{% endif %}
+{% if dscore %}
+<section class="surface surface-pad">
+  <h2>{{ dscore.apparatus }} · D-score {{ dscore.resolved_score|default_if_none:"uafklaret" }}</h2>
+  <p>{{ dscore.rulepack_id }} · {{ dscore.units_per_point }} enheder pr. point</p>
+  {% for blocker in dscore.evaluation_blockers %}<p>{{ blocker }}</p>{% endfor %}
+  {% for outcome in dscore.outcomes %}
+  <details {% if forloop.first %}open{% endif %}>
+    <summary>Udfald {{ forloop.counter }} · {{ outcome.total_units }} enheder</summary>
+    <p>Elementer {{ outcome.element_total_units }} · Komposition {{ outcome.composition_total_units }} · Forbindelser {{ outcome.connection_total_units }} · Reguleringer {{ outcome.adjustment_total_units }}</p>
+    <ol>{% for element in outcome.elements %}
+      <li>{{ element.element_id }} · {{ element.value_units }} enheder · {% if element.counted %}medregnet{% else %}udeladt{% endif %} · {{ element.reason }}</li>
+    {% endfor %}</ol>
+    {% for connection in outcome.connections %}<p>Forbindelse · {{ connection.status }} · {{ connection.award_units }} · {{ connection.source_rule_id|default:"—" }}</p>{% endfor %}
+    {% for item in outcome.composition %}<p>{{ item.requirement_id }} · {{ item.status }} · {{ item.award_units }} · {{ item.source_rule_id }}</p>{% endfor %}
+    {% for item in outcome.adjustments %}<p>{{ item.rule_id }} · {{ item.value_units }} · {{ item.source_rule_id }}</p>{% endfor %}
+    {% for warning in outcome.warnings %}<p>{{ warning }}</p>{% endfor %}
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+{% if deductions %}
+<section class="surface surface-pad"><h2>Fradrag</h2>
+  {% if linked %}<a href="{% url 'report-detail' linked.pk %}">Åbn fradragsrapport</a>{% endif %}
+  <p>{{ deductions.accepted_deduction_units }} godkendte enheder · {{ deductions.units_per_point }} enheder pr. point</p>
+  {% for item in deductions.accepted %}<p>{{ item.criterion_id }} · {{ item.deduction_units }} · {{ item.source_rule_id }} · {{ item.decision_reason }}</p>{% endfor %}
+  {% for item in deductions.unresolved_candidate_ids %}<p>Uafklaret fradrag · {{ item }}</p>{% endfor %}
+</section>
+{% endif %}
+{% if evidence %}
+<section class="surface surface-pad"><h2>Evidens og afgørelser</h2>
+  {% for item in evidence.revisions %}
+    <p><a href="{% url 'analysis-review' report.analysis_job_id %}#evidence-{{ item.revision_id }}">{{ item.kind }} · billede {{ item.start }}–{{ item.end }} · revision {{ item.revision }}</a> · {{ item.state }} · reviewer {{ item.reviewer_id }}</p>
+  {% endfor %}
+  {% if can_freeze %}
+    <form method="post" action="{% url 'reviewed-dscore-freeze' report.pk %}">{% csrf_token %}
+      <p>Låsning afslutter denne analyse med en D-score. Rapporten indeholder ingen samlet karakter.</p>
+      <button class="button button-primary" type="submit">Lås D-score og opret delrapport</button>
+    </form>
+  {% endif %}
+</section>
+{% endif %}
+<section class="surface surface-pad">
+  <p style="overflow-wrap:anywhere">SHA-256 · {{ report.payload_digest }}</p>
+  <details><summary>Proveniens</summary><pre style="overflow:auto">{{ pretty_provenance }}</pre></details>
+  <details {% if not dscore and not deductions %}open{% endif %}><summary>Struktureret rapport</summary><pre style="overflow:auto">{{ pretty_payload }}</pre></details>
+</section>
+{% endblock %}

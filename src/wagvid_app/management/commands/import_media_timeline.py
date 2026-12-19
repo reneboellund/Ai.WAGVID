@@ -7,6 +7,8 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
+from ai_wagvid.media_timeline_handoff import ffprobe_import_payload, load_worker_timeline
+from ai_wagvid.media_worker import MediaWorkerError
 from wagvid_app.media_timeline_store import persist_media_timeline, timeline_object_key
 from wagvid_app.models import MediaAsset
 
@@ -17,6 +19,10 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("media_id")
         parser.add_argument("ffprobe_json", type=Path)
+        parser.add_argument(
+            "--worker-artifact-sha256",
+            help="Import a worker frame-timeline.json verified against its processing manifest",
+        )
         parser.add_argument("--stream-index", type=int, default=0)
 
     def handle(self, *args, **options):
@@ -26,8 +32,17 @@ class Command(BaseCommand):
             raise CommandError("MediaAsset was not found") from error
         path = options["ffprobe_json"]
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
+            digest = options.get("worker_artifact_sha256")
+            if digest is None:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            else:
+                artifact = load_worker_timeline(
+                    path, expected_source_sha256=media.sha256, expected_artifact_sha256=digest
+                )
+                payload = ffprobe_import_payload(artifact)
+                if not payload.get("streams"):
+                    raise CommandError("Worker artifact lacks integer timing metadata. Re-probe the source.")
+        except (OSError, json.JSONDecodeError, MediaWorkerError) as error:
             raise CommandError(f"Cannot read FFprobe JSON: {error}") from error
         try:
             timeline = persist_media_timeline(

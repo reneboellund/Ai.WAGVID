@@ -8,6 +8,8 @@
     "schema_version", "rulepack_id", "discipline", "cycle", "release_date",
     "effective_from", "status", "interpretation_revision", "source_ids", "artifacts"
   ],
+  "if": {"properties": {"status": {"const": "draft"}}},
+  "else": {"properties": {"effective_from": {"type": "string", "format": "date"}}},
   "properties": {
     "schema_version": {"const": "1.0.0"},
     "rulepack_id": {
@@ -17,7 +19,7 @@
     "discipline": {"const": "WAG"},
     "cycle": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{4}$"},
     "release_date": {"type": "string", "format": "date"},
-    "effective_from": {"type": "string", "format": "date"},
+    "effective_from": {"type": ["string", "null"], "format": "date"},
     "effective_until": {"type": ["string", "null"], "format": "date"},
     "status": {"enum": ["draft", "reviewed", "approved", "superseded", "withdrawn"]},
     "interpretation_revision": {"type": "integer", "minimum": 1},
@@ -28,6 +30,11 @@
       "minItems": 1,
       "uniqueItems": true,
       "items": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"}
+    },
+    "source_sha256": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+      "additionalProperties": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
     },
     "artifacts": {
       "type": "array",
@@ -51,7 +58,12 @@
       "properties": {
         "reviewer": {"type": "string", "minLength": 1},
         "reviewed_at": {"type": "string", "format": "date"},
-        "decision_ref": {"type": "string", "minLength": 1}
+        "decision_ref": {"type": "string", "minLength": 1},
+        "qualification_ref": {"type": "string", "minLength": 1},
+        "artifact_sha256": {
+          "type": "object",
+          "additionalProperties": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+        }
       }
     },
     "manifest_sha256": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"},

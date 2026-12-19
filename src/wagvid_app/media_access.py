@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import BinaryIO
 
 from django.conf import settings
@@ -16,7 +17,7 @@ from django.http import (
     JsonResponse,
     StreamingHttpResponse,
 )
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.http import content_disposition_header
 from django.views.decorators.http import require_GET, require_POST
@@ -28,8 +29,30 @@ from .object_access import (
     sign_object_access,
     verify_object_access,
 )
+from .organization_context import active_organization
 from .storage import LocalObjectStore, ObjectIntegrityError
-from .views import active_organization
+
+
+@dataclass(frozen=True)
+class VideoObject:
+    key: str
+    sha256: str
+    filename: str
+    content_type: str
+
+
+def _video_object(media, variant):
+    if variant == "original":
+        return VideoObject(
+            media.object_key, media.sha256, media.original_filename or f"{media.pk}.bin",
+            media.content_type if media.content_type.startswith("video/") else "application/octet-stream",
+        )
+    if variant != "proxy":
+        raise ObjectAccessDenied("unknown media variant")
+    prepared = media.preparations.filter(source_sha256=media.sha256).order_by("-created_at").first()
+    if not prepared or not prepared.proxy_key.startswith(f"organizations/{media.organization_id}/derived/"):
+        raise ObjectAccessDenied("review proxy unavailable")
+    return VideoObject(prepared.proxy_key, prepared.proxy_sha256, "review-proxy.mp4", "video/mp4")
 
 
 @login_required
@@ -43,11 +66,16 @@ def create_media_grant(request, media_id):
     )
     if not media.object_key or len(media.sha256) != 64:
         return JsonResponse({"error": "media-integrity-incomplete"}, status=409)
+    variant = request.POST.get("variant", "original")
+    try:
+        video = _video_object(media, variant)
+    except ObjectAccessDenied:
+        return JsonResponse({"error": "media-variant-unavailable"}, status=409)
     now = int(time.time())
     ttl = settings.WAGVID_OBJECT_GRANT_TTL_SECONDS
     grant = ObjectAccessGrant(
-        str(organization.id), media.object_key, now + ttl,
-        request.POST.get("disposition", "inline"), media.sha256,
+        str(organization.id), video.key, now + ttl,
+        request.POST.get("disposition", "inline"), video.sha256,
     )
     try:
         token = sign_object_access(
@@ -59,9 +87,12 @@ def create_media_grant(request, media_id):
     path = reverse("media-object-download", args=[media.id])
     organization.audit_events.create(
         actor=request.user, action="media.access-granted", object_type="media-asset",
-        object_id=str(media.id), metadata={"expires_at": grant.expires_at},
+        object_id=str(media.id), metadata={"expires_at": grant.expires_at, "variant": variant},
     )
-    return JsonResponse({"url": f"{path}?access={token}", "expires_at": grant.expires_at})
+    url = f"{path}?access={token}&variant={variant}"
+    if request.POST.get("open") == "1":
+        return redirect(url)
+    return JsonResponse({"url": url, "expires_at": grant.expires_at})
 
 
 def _parse_single_range(value: str, *, size: int) -> tuple[int, int]:
@@ -113,20 +144,23 @@ def _security_headers(response, *, sha256: str) -> None:
 
 @require_GET
 def download_media_object(request, media_id):
-    media = get_object_or_404(MediaAsset.objects.select_related("organization"), pk=media_id)
+    media = get_object_or_404(
+        MediaAsset, pk=media_id, state=MediaAsset.State.STORED, organization__active=True
+    )
     token = request.GET.get("access", "")
     try:
+        video = _video_object(media, request.GET.get("variant", "original"))
         grant = verify_object_access(
             token, secret=settings.WAGVID_OBJECT_SIGNING_SECRET,
-            organization_id=str(media.organization_id), object_key=media.object_key,
+            organization_id=str(media.organization_id), object_key=video.key,
         )
-        if grant.content_sha256 != media.sha256:
+        if grant.content_sha256 != video.sha256:
             raise ObjectAccessDenied("object checksum scope mismatch")
         store = LocalObjectStore()
-        stored = store.inspect(media.object_key)
-        if stored.sha256 != media.sha256:
+        stored = store.inspect(video.key)
+        if stored.sha256 != video.sha256:
             raise ObjectIntegrityError("stored object checksum differs from media record")
-        source = store.open_read(media.object_key)
+        source = store.open_read(video.key)
     except (ObjectAccessDenied, ObjectIntegrityError, FileNotFoundError, ValueError):
         return JsonResponse({"error": "object-access-denied"}, status=403)
 
@@ -138,27 +172,27 @@ def download_media_object(request, media_id):
             source.close()
             response = HttpResponse(status=416)
             response["Content-Range"] = f"bytes */{stored.size}"
-            _security_headers(response, sha256=media.sha256)
+            _security_headers(response, sha256=video.sha256)
             return response
         length = end - start + 1
         response = StreamingHttpResponse(
             _stream_range(source, start=start, length=length),
             status=206,
-            content_type=media.content_type or "application/octet-stream",
+            content_type=video.content_type,
         )
         response["Content-Length"] = str(length)
         response["Content-Range"] = f"bytes {start}-{end}/{stored.size}"
         response["Content-Disposition"] = content_disposition_header(
             grant.disposition == "attachment",
-            media.original_filename or f"{media.id}.bin",
+            video.filename,
         )
-        _security_headers(response, sha256=media.sha256)
+        _security_headers(response, sha256=video.sha256)
         return response
 
     response = FileResponse(
-        source, content_type=media.content_type or "application/octet-stream",
+        source, content_type=video.content_type,
         as_attachment=grant.disposition == "attachment",
-        filename=media.original_filename or f"{media.id}.bin",
+        filename=video.filename,
     )
-    _security_headers(response, sha256=media.sha256)
+    _security_headers(response, sha256=video.sha256)
     return response

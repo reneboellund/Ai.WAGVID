@@ -4,9 +4,26 @@
 {% block content %}
 <section class="page-head">
   <div><p class="eyebrow">Evidence intelligence</p><h1>Analyse<span class="text-gradient">pipeline</span></h1><p>Filtrér modelkørsler, åbn evidensreview og annullér aktive jobs uden at blande AI-forslag, officielle resultater og menneskelig afgørelse.</p></div>
-  <div class="page-actions"><a class="button button-primary" href="{% url 'operate' %}"><svg><use href="#i-play"/></svg>Ny optagelse</a></div>
+  <div class="page-actions">
+    {% if can_prepare %}<a class="button button-primary" href="{% url 'video-import' %}"><svg><use href="#i-upload"/></svg>Upload video</a>{% endif %}
+    <a class="button" href="{% url 'operate' %}"><svg><use href="#i-play"/></svg>Ny optagelse</a></div>
 </section>
 
+{% if can_prepare and stored_videos %}
+<details class="surface surface-pad" style="margin-bottom:18px">
+  <summary>Klargør en gemt video til review</summary>
+  <div class="activity-list">
+    {% for media in stored_videos %}
+      <form class="activity-item" method="post" action="{% url 'video-prepare' media.id %}">
+        {% csrf_token %}
+        <span class="activity-copy"><strong>{{ media.gymnast.display_name }}</strong>
+          <small>{{ media.recorded_at|date:"d.m.Y H:i" }} · {{ media.original_filename|default:media.get_kind_display }}</small></span>
+        <button class="button" type="submit">Klargør</button>
+      </form>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
 <form method="get" class="surface surface-pad filter-panel">
   <div class="toolbar">
     <label class="field-search"><svg><use href="#i-search"/></svg><input type="search" name="q" value="{{ filters.q }}" placeholder="Søg gymnast, licens eller konkurrence…" aria-label="Søg analyser"></label>
@@ -30,7 +47,7 @@
       <td>{% if job.media.routine %}{{ job.media.routine.get_apparatus_display }}{% else %}—{% endif %}</td>
       <td><span class="status-badge {% if job.state == 'blocked' or job.state == 'failed-terminal' or job.state == 'failed-retryable' %}danger{% elif job.state == 'needs-review' %}warning{% elif job.state == 'running' or job.state == 'queued' %}info{% elif job.state == 'draft' or job.state == 'cancelled' %}neutral{% endif %}">{{ job.get_state_display }}</span>{% if job.error_code %}<br><small class="danger">{{ job.error_code }}</small>{% endif %}</td>
       <td><div class="progress-cell"><div class="progress-track"><span data-progress="{{ job.progress_percent }}"></span></div><strong>{{ job.progress_percent }}%</strong></div><small>{{ job.attempts }} forsøg</small></td>
-      <td><div class="table-actions"><a class="text-button" href="{% url 'analysis-review' job.id %}">Åbn review <svg><use href="#i-arrow"/></svg></a>{% if job.state == 'draft' or job.state == 'queued' or job.state == 'blocked' or job.state == 'running' or job.state == 'failed-retryable' %}<form method="post" action="{% url 'analysis-cancel' job.id %}" class="inline-form">{% csrf_token %}<input type="hidden" name="reason" value="Annulleret fra analysekøen"><button class="text-button danger" type="submit">Stop</button></form>{% endif %}</div></td>
+      <td><div class="table-actions">{% if can_prepare and job.state == "failed-retryable" and job.model_profile == "media-review-v1" %}<form method="post" class="inline-form" action="{% url 'video-retry' job.id %}">{% csrf_token %}<button class="text-button" type="submit">Prøv igen</button></form>{% endif %}<a class="text-button" href="{% url 'analysis-review' job.id %}">Åbn review <svg><use href="#i-arrow"/></svg></a>{% if job.state == 'draft' or job.state == 'queued' or job.state == 'blocked' or job.state == 'running' or job.state == 'failed-retryable' %}<form method="post" action="{% url 'analysis-cancel' job.id %}" class="inline-form">{% csrf_token %}<input type="hidden" name="reason" value="Annulleret fra analysekøen"><button class="text-button danger" type="submit">Stop</button></form>{% endif %}</div></td>
     </tr>{% endfor %}</tbody>
   </table>
   {% else %}<div class="empty-state"><span class="empty-visual"><svg><use href="#i-analysis"/></svg></span><h3>Ingen analysejob matcher filtrene</h3><p>Start en optagelse eller nulstil filtrene.</p><div class="page-actions"><a class="button" href="{% url 'analyses' %}">Nulstil filtre</a><a class="button button-primary" href="{% url 'operate' %}"><svg><use href="#i-play"/></svg>Start optagelse</a></div></div>{% endif %}

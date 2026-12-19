@@ -1,4 +1,5 @@
 import os
+import secrets
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -26,6 +27,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "wagvid_app.middleware.MaintenanceReadOnlyMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -84,7 +86,17 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 WAGVID_OBJECT_ROOT = Path(os.environ.get("WAGVID_OBJECT_ROOT", BASE_DIR / "media"))
+WAGVID_RULEPACK_MANIFEST = Path(os.environ.get(
+    "WAGVID_RULEPACK_MANIFEST", BASE_DIR / "rules" / "rulepack-manifest.release-candidate.yaml"
+))
+WAGVID_RULE_REGISTRY = Path(os.environ.get(
+    "WAGVID_RULE_REGISTRY", BASE_DIR / "rules" / "registry.yaml"
+))
+WAGVID_MEDIA_WORK_ROOT = Path(os.environ.get("WAGVID_MEDIA_WORK_ROOT", BASE_DIR / "media-worker"))
+WAGVID_PREPARE_UPLOADS = os.environ.get("WAGVID_PREPARE_UPLOADS", "1") == "1"
 WAGVID_OBJECT_SIGNING_SECRET = os.environ.get("WAGVID_OBJECT_SIGNING_SECRET", SECRET_KEY)
+if DEBUG and WAGVID_OBJECT_SIGNING_SECRET == "unsafe-development-only":
+    WAGVID_OBJECT_SIGNING_SECRET = secrets.token_urlsafe(32)
 WAGVID_OBJECT_GRANT_TTL_SECONDS = int(os.environ.get("WAGVID_OBJECT_GRANT_TTL_SECONDS", "300"))
 WAGVID_MIN_FREE_BYTES = int(os.environ.get("WAGVID_MIN_FREE_BYTES", str(5 * 1024**3)))
 WAGVID_MAX_UPLOAD_BYTES = int(os.environ.get("WAGVID_MAX_UPLOAD_BYTES", str(20 * 1024**3)))

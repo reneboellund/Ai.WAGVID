@@ -2,12 +2,16 @@ import hashlib
 import json
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from django.test import override_settings
 from django.urls import reverse
 
+from ai_wagvid.media_worker import CommandResult
 from wagvid_app.imports import commit_gymnast_import, preview_gymnast_csv
+from wagvid_app.media_processing import queue_media_review, run_next_media_job
+from wagvid_app.media_timeline_store import load_media_timeline
 from wagvid_app.models import (
     AnalysisJob,
     Device,
@@ -18,6 +22,7 @@ from wagvid_app.models import (
     WorkerNode,
 )
 from wagvid_app.operations import extend_analysis_lease, lease_next_analysis
+from wagvid_app.storage import LocalObjectStore
 
 
 def create_capture_context():
@@ -91,6 +96,7 @@ def test_authenticated_upload_open_chunk_finalize_is_idempotent(client, tmp_path
     media = MediaAsset.objects.get(pk=finalized.json()["media_id"])
     assert media.organization == organization
     assert media.original_retained is True
+    assert media.analysis_jobs.get().model_profile == "media-review-v1"
     assert (tmp_path / media.object_key).read_bytes() == content
 
 
@@ -176,3 +182,53 @@ def test_worker_lease_is_owned_and_extended():
     extend_analysis_lease(job.id, worker)
     with pytest.raises(ValueError):
         extend_analysis_lease(job.id, other)
+
+
+@pytest.mark.django_db
+def test_media_worker_publishes_verified_timing_and_proxy_without_a_score(tmp_path, settings):
+    settings.WAGVID_OBJECT_ROOT = tmp_path / "objects"
+    settings.WAGVID_MEDIA_WORK_ROOT = tmp_path / "work"
+    organization, gymnast, _ = create_capture_context()
+    store = LocalObjectStore()
+    source = b"immutable video"
+    digest = hashlib.sha256(source).hexdigest()
+    store.root.mkdir()
+    (store.root / "source.mp4").write_bytes(source)
+    media = MediaAsset.objects.create(
+        organization=organization, gymnast=gymnast, kind=MediaAsset.Kind.DRILL,
+        state=MediaAsset.State.STORED, object_key="source.mp4", sha256=digest,
+        size_bytes=len(source), recorded_at=datetime.now(UTC),
+    )
+    job, created = queue_media_review(media)
+    assert created and queue_media_review(media) == (job, False)
+
+    class Runner:
+        def run(self, argv, *, timeout_seconds):
+            if "-version" in argv:
+                return CommandResult(stdout="test tool")
+            if "-show_frames" in argv:
+                return CommandResult(stdout=json.dumps({
+                    "streams": [{
+                        "index": 1, "codec_type": "video", "time_base": "1/90000",
+                        "width": 640, "height": 360, "codec_name": "h264",
+                    }],
+                    "frames": [{
+                        "stream_index": 1, "pts": 3003, "pkt_dts": 2973,
+                        "best_effort_timestamp": 3003, "best_effort_timestamp_time": "0.033367",
+                    }],
+                }))
+            Path(argv[-1]).write_bytes(b"proxy")
+            return CommandResult()
+
+    worker = WorkerNode.objects.create(name="media-1", state=WorkerNode.State.ONLINE)
+    ready = run_next_media_job(worker, runner=Runner())
+    assert ready.pk == job.pk and ready.state == AnalysisJob.State.NEEDS_REVIEW
+    assert ready.progress_percent == 100 and ready.leased_by is None
+    assert not hasattr(ready, "result")
+    prepared = media.preparations.get()
+    timeline = load_media_timeline(media)
+    assert prepared.timeline_digest == timeline.digest
+    assert timeline.frames[0].pts == 3003 and timeline.frames[0].dts == 2973
+    assert store.inspect(prepared.proxy_key).sha256 == hashlib.sha256(b"proxy").hexdigest()
+    assert store.inspect(media.object_key).sha256 == digest
+    assert run_next_media_job(worker, runner=Runner()) is None

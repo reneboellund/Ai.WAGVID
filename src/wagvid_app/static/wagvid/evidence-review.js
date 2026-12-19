@@ -2,6 +2,42 @@
   const root = document.querySelector("[data-evidence-workspace]");
   if (!root) return;
 
+  document.querySelectorAll("[data-annotation-form]").forEach((form) => {
+    const kind = form.querySelector("[name=kind]");
+    const updateFields = () => {
+      form.querySelectorAll("[data-annotation-kinds]").forEach((group) => {
+        group.hidden = !group.dataset.annotationKinds.split(" ").includes(kind.value);
+        group.querySelectorAll("input,select").forEach((field) => { field.disabled = group.hidden; });
+      });
+    };
+    kind.addEventListener("change", updateFields);
+    updateFields();
+  });
+
+  const progress = document.querySelector("[data-media-progress]");
+  if (progress) {
+    const refresh = async () => {
+      try {
+        const response = await fetch(progress.dataset.mediaProgress, { credentials: "same-origin" });
+        if (!response.ok) throw new Error("Status unavailable");
+        const job = await response.json();
+        if (!["queued", "running"].includes(job.state)) {
+          const link = document.createElement("a");
+          link.href = window.location.href;
+          link.className = "button button-primary";
+          link.textContent = job.state === "needs-review" ? "Video klar · Åbn review" : "Vis jobstatus";
+          progress.replaceChildren(link);
+          return;
+        }
+        progress.textContent = job.state === "queued" ? "Venter på videoworker" : "Klargør video · " + job.progress_percent + " %";
+        window.setTimeout(refresh, 5000);
+      } catch {
+        progress.textContent = "Status kunne ikke hentes. Genindlæs siden for at prøve igen.";
+      }
+    };
+    window.setTimeout(refresh, 2500);
+  }
+
   const video = root.querySelector("[data-evidence-video]");
   const placeholder = root.querySelector("[data-evidence-placeholder]");
   const loadButton = root.querySelector("[data-load-media]");
@@ -13,6 +49,8 @@
   let loadPromise = null;
   let timelinePromise = null;
   let frames = null;
+  let timelineDigest = null;
+  let currentFrameIndex = null;
 
   const formatTime = (seconds) => {
     const safe = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
@@ -82,7 +120,15 @@
       if (!Array.isArray(payload.frames) || payload.frames.length === 0) {
         throw new Error("Timeline contains no frames");
       }
-      frames = payload.frames;
+      if (payload.diagnostics?.non_monotonic_indices?.length) {
+        setStatus("Tidsstemplerne er ikke i rækkefølge", "danger");
+        throw new Error("Cannot seek a non-monotonic timeline");
+      }
+      timelineDigest = payload.timeline_digest;
+      frames = payload.frames.map((frame) => ({
+        ...frame,
+        playback_s: frame.playback_s ?? frame.timestamp_s,
+      }));
       setStatus(`${frames.length} canonical frames`, "info");
       return frames;
     })().catch((error) => {
@@ -99,7 +145,7 @@
     let answer = 0;
     while (low <= high) {
       const middle = Math.floor((low + high) / 2);
-      if (frames[middle].timestamp_s <= time + 0.000001) {
+      if (frames[middle].playback_s <= time + 0.000001) {
         answer = middle;
         low = middle + 1;
       } else {
@@ -113,8 +159,30 @@
     if (!frameLabel || !frames?.length || !video) return;
     const index = frameAtOrBefore(video.currentTime);
     if (index === null) return;
-    frameLabel.textContent = `${frames[index].frame_index + 1}/${frames.length}`;
+    currentFrameIndex = frames[index].frame_index;
+    frameLabel.textContent = `${frames[index].frame_index} / ${frames.length - 1}`;
   };
+
+  document.querySelectorAll("[data-seek-frame]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      try {
+        const player = await loadMedia();
+        await loadTimeline();
+        const target = frames[Number(button.dataset.seekFrame)];
+        if (!target || timelineDigest !== button.dataset.timelineDigest) {
+          setStatus("Markøren tilhører en anden tidslinje", "danger");
+          return;
+        }
+        player.pause();
+        player.currentTime = target.playback_s;
+        player.focus();
+        root.scrollIntoView({ block: "start" });
+        updateFrameLabel();
+      } catch {
+        setStatus("Markøren kunne ikke åbnes", "warning");
+      }
+    });
+  });
 
   const stepFrame = async (delta) => {
     const player = await loadMedia();
@@ -124,10 +192,11 @@
     const targetIndex = Math.min(frames.length - 1, Math.max(0, current + delta));
     const target = frames[targetIndex];
     player.pause();
-    player.currentTime = target.timestamp_s;
+    player.currentTime = target.playback_s;
     player.focus();
-    if (frameLabel) frameLabel.textContent = `${target.frame_index + 1}/${frames.length}`;
-    setStatus(`Frame ${target.frame_index + 1} @ ${formatTime(target.timestamp_s)}`, "info");
+    if (frameLabel) frameLabel.textContent = `${target.frame_index} / ${frames.length - 1}`;
+    currentFrameIndex = target.frame_index;
+    setStatus(`Frame ${target.frame_index} @ ${formatTime(target.playback_s)}`, "info");
   };
 
   loadButton?.addEventListener("click", () => {
@@ -167,6 +236,52 @@
   });
   root.querySelector("[data-frame-next]")?.addEventListener("click", () => {
     stepFrame(1).catch(() => {});
+  });
+
+  root.querySelector("[data-playback-rate]")?.addEventListener("change", (event) => {
+    if (video) video.playbackRate = Number(event.target.value) || 1;
+  });
+
+  const markFrame = async (selector) => {
+    await loadMedia();
+    await loadTimeline();
+    updateFrameLabel();
+    const input = document.querySelector(selector);
+    if (input && currentFrameIndex !== null) input.value = currentFrameIndex;
+  };
+  document.querySelector("[data-mark-start]")?.addEventListener("click", () => markFrame("[data-annotation-start]").catch(() => {}));
+  document.querySelector("[data-mark-end]")?.addEventListener("click", () => markFrame("[data-annotation-end]").catch(() => {}));
+
+  document.addEventListener("keydown", (event) => {
+    if (event.target.closest("input, textarea, select, button, [contenteditable='true']")) return;
+    const key = event.key.toLowerCase();
+    if (key === " ") {
+      event.preventDefault();
+      loadMedia().then((player) => (player.paused ? player.play() : player.pause())).catch(() => {});
+    } else if (key === "arrowleft" || key === "arrowright") {
+      event.preventDefault();
+      stepFrame(key === "arrowleft" ? -1 : 1).catch(() => {});
+    } else if (key === "j" || key === "l") {
+      event.preventDefault();
+      loadMedia().then((player) => { player.currentTime = Math.max(0, player.currentTime + (key === "j" ? -0.1 : 0.1)); }).catch(() => {});
+    } else if (key === "[" || key === "]") {
+      event.preventDefault();
+      markFrame(key === "[" ? "[data-annotation-start]" : "[data-annotation-end]").catch(() => {});
+    }
+  });
+
+  video?.addEventListener("loadedmetadata", () => {
+    loadTimeline().then(updateFrameLabel).catch(() => {});
+  });
+
+  video?.addEventListener("error", () => {
+    if (!video.getAttribute("src")) return;
+    video.removeAttribute("src");
+    video.hidden = true;
+    if (placeholder) placeholder.hidden = false;
+    if (loadButton) loadButton.disabled = false;
+    loadPromise = null;
+    setStatus("Åbn videoen igen for at forny adgangen", "warning");
   });
 
   video?.addEventListener("timeupdate", () => {

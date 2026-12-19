@@ -26,6 +26,8 @@
         "publication_date", "effective_from", "status", "interpretation_status",
         "retention", "locators"
       ],
+      "if": {"properties": {"status": {"const": "discovered"}}},
+      "else": {"properties": {"effective_from": {"type": "string", "format": "date"}}},
       "properties": {
         "id": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
         "title": {"type": "string", "minLength": 3},
@@ -35,7 +37,7 @@
         "language": {"type": "string", "pattern": "^[a-z]{2}$"},
         "source_url": {"type": "string", "format": "uri", "pattern": "^https://"},
         "publication_date": {"type": "string", "format": "date"},
-        "effective_from": {"type": "string", "format": "date"},
+        "effective_from": {"type": ["string", "null"], "format": "date"},
         "effective_until": {"type": ["string", "null"], "format": "date"},
         "status": {"enum": ["current", "superseded", "withdrawn", "discovered"]},
         "interpretation_status": {"enum": ["unreviewed", "draft", "reviewed", "approved"]},
@@ -51,7 +53,9 @@
           "properties": {
             "reviewer": {"type": "string", "minLength": 1},
             "reviewed_at": {"type": "string", "format": "date"},
-            "decision_ref": {"type": "string"}
+            "decision_ref": {"type": "string"},
+            "qualification_ref": {"type": "string", "minLength": 1},
+            "content_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
           }
         },
         "locators": {

@@ -1,0 +1,29 @@
+<section class="surface surface-pad" style="margin-top:18px">
+  <header class="section-head">
+    <div><h2>Regelgrundlag · {{ job.media.routine.apparatus }}</h2>
+      <p>Øvelsens regelpakke · {{ job.rulepack_id }}</p>
+      <p>Indlæst · {{ scoring.id|default:"Ukendt" }} · {{ scoring.sha256|slice:":12" }}</p>
+    </div>
+    {% if scoring.ready %}<span class="status-badge">Klar til beregning</span>
+    {% else %}<span class="status-badge warning">Beregning blokeret</span>{% endif %}
+  </header>
+  {% if scoring.blockers %}
+    <p>Kontrollér regelversion, gyldighed, kildehenvisninger og faglig godkendelse. Annotationer kan gemmes uafhængigt af scoreberegningen.</p>
+    <details><summary>Vis årsager ({{ scoring.blockers|length }})</summary>
+      <ul>{% for reason in scoring.blockers %}<li>{{ reason }}</li>{% endfor %}</ul>
+    </details>
+  {% else %}
+    <details><summary>Vis koder og regelhenvisninger</summary>
+      <ul>{% for rule in scoring.elements %}<li>{{ rule.element_id }} · {{ rule.source_rule_id }}</li>{% endfor %}
+      {% for rule in scoring.deductions %}<li>{{ rule.rule_id }} · {{ rule.source_rule_id }} · {% for severity in rule.severities %}{{ severity.severity_id }} {% endfor %}</li>{% endfor %}</ul>
+    </details>
+    {% if can_review and not result %}
+      <form method="post" action="{% url 'reviewed-scores' job.id %}">
+        {% csrf_token %}<button class="button button-primary" type="submit">Beregn ud fra godkendte annotationer</button>
+      </form>
+    {% endif %}
+  {% endif %}
+  {% for ledger in scoring.ledgers %}
+    <p><a href="{% url 'report-detail' ledger.pk %}">{{ ledger.get_kind_display }} · revision {{ ledger.revision }} · {{ ledger.generated_at|date:"d.m.Y H:i" }}</a></p>
+  {% endfor %}
+</section>

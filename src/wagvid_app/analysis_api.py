@@ -5,20 +5,20 @@ from django.contrib.auth.decorators import login_required
 from django.http import HttpRequest, JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 
+from .media_processing import MEDIA_PROFILE, MEDIA_SCOPE, queue_media_review
+from .media_views import can_prepare_media
 from .models import MediaAsset, Membership
 from .operations import queue_analysis
+from .organization_context import active_organization
 
 
 def _active_organization(request: HttpRequest):
-    memberships = Membership.objects.filter(
-        user=request.user, active=True, organization__active=True
-    ).select_related("organization")
     organization_slug = request.headers.get("X-WAGVID-Organization")
-    membership = (
-        memberships.filter(organization__slug=organization_slug).first()
-        if organization_slug
-        else memberships.first()
-    )
+    if not organization_slug:
+        return active_organization(request)
+    membership = Membership.objects.filter(
+        user=request.user, active=True, organization__active=True, organization__slug=organization_slug
+    ).select_related("organization").first()
     return membership.organization if membership else None
 
 
@@ -70,6 +70,13 @@ def analyses_create(request: HttpRequest) -> JsonResponse:
         media = MediaAsset.objects.get(
             pk=UUID(payload["media_id"]), organization=organization
         )
+        if payload.get("model_profile") == MEDIA_PROFILE or payload.get("scope") == MEDIA_SCOPE:
+            if not can_prepare_media(request.user, organization):
+                return JsonResponse({"error": "media-role-required"}, status=403)
+            if payload.get("model_profile") != MEDIA_PROFILE or payload.get("scope") != MEDIA_SCOPE:
+                raise ValueError("media-review requires the media-review-v1 profile")
+            job, created = queue_media_review(media)
+            return JsonResponse(_job_payload(job), status=201 if created else 200)
         job, created = queue_analysis(
             organization=organization,
             media=media,

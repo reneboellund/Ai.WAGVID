@@ -129,27 +129,29 @@ def parse_ffprobe_frames(
 ) -> CanonicalTimeline:
     data = json.loads(payload) if isinstance(payload, str) else payload
     streams = [item for item in data.get("streams", []) if item.get("codec_type") == "video"]
-    if stream_index >= len(streams):
+    if not 0 <= stream_index < len(streams):
         raise ValueError("requested video stream is unavailable")
     try:
         time_base = Fraction(streams[stream_index]["time_base"])
     except (KeyError, ValueError, ZeroDivisionError) as error:
         raise ValueError("video stream has invalid time_base") from error
+    container_index = int(streams[stream_index].get("index", stream_index))
     source_frames = [
         item for item in data.get("frames", [])
-        if item.get("media_type") in (None, "video") and int(item.get("stream_index", stream_index)) == stream_index
+        if item.get("media_type") in (None, "video") and int(item.get("stream_index", container_index)) == container_index
     ]
     frames = []
     for index, item in enumerate(source_frames):
         best = item.get("best_effort_timestamp", item.get("pts"))
         if best is None:
             raise ValueError(f"frame {index} has no recoverable timestamp")
+        duration = item.get("duration", item.get("pkt_duration"))
         frames.append(FrameTimestamp(
             index,
             int(item["pts"]) if item.get("pts") is not None else None,
             int(item["pkt_dts"]) if item.get("pkt_dts") is not None else None,
             int(best),
-            int(item["duration"]) if item.get("duration") is not None else None,
+            int(duration) if duration is not None else None,
             bool(int(item.get("key_frame", 0))),
         ))
     return build_timeline(

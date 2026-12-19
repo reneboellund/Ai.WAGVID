@@ -35,8 +35,8 @@ def test_vfr_duplicate_backward_and_gap_diagnostics_are_preserved():
 
 def test_ffprobe_frame_parser_preserves_pts_dts_and_timebase():
     timeline = parse_ffprobe_frames({
-        "streams": [{"codec_type": "video", "time_base": "1/90000"}],
-        "frames": [{"media_type": "video", "stream_index": 0, "pts": "9000", "pkt_dts": "8990", "best_effort_timestamp": "9000", "duration": "3000", "key_frame": 1}],
+        "streams": [{"index": 1, "codec_type": "video", "time_base": "1/90000"}],
+        "frames": [{"media_type": "video", "stream_index": 1, "pts": "9000", "pkt_dts": "8990", "best_effort_timestamp": "9000", "duration": "3000", "key_frame": 1}],
     }, source_sha256="b" * 64)
     assert timeline.frames[0].dts == 8990
     assert timeline.timestamp_s(0) == pytest.approx(0.1)
