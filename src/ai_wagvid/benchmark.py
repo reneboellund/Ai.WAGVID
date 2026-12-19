@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from math import isfinite
 from statistics import fmean, median
 from typing import Any
 
@@ -34,6 +35,15 @@ class BenchmarkCase:
             raise ValueError("case_id and apparatus are required")
         if not 0 <= self.unknown_probability <= 1:
             raise ValueError("unknown_probability must be between 0 and 1")
+        labels = [item.label_id for item in self.candidates]
+        if len(labels) != len(set(labels)):
+            raise ValueError("candidate labels must be unique")
+        if len(self.slices) != len(set(self.slices)) or any(
+            name.startswith("apparatus:") for name in self.slices
+        ):
+            raise ValueError("slice names must be unique and cannot override apparatus slices")
+        if self.event_timing_error_ms is not None and not isfinite(self.event_timing_error_ms):
+            raise ValueError("timing error must be finite")
         confidences = [item.confidence for item in self.candidates]
         if confidences != sorted(confidences, reverse=True):
             raise ValueError("candidates must be confidence-ranked")
@@ -135,7 +145,7 @@ def _metrics(cases: tuple[BenchmarkCase, ...], *, top_k: int, unknown_threshold:
         "known_count": len(known),
         "unknown_count": len(unknown),
         "top1_accuracy": top1 / len(known) if known else None,
-        f"top{top_k}_accuracy": topk / len(known) if known else None,
+        **({f"top{top_k}_accuracy": topk / len(known) if known else None} if top_k != 1 else {}),
         "unknown_recall": unknown_hits / len(unknown) if unknown else None,
         "false_unknown_rate": false_unknown / len(known) if known else None,
         "mean_absolute_timing_error_ms": fmean(timings) if timings else None,
