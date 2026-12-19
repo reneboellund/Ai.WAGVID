@@ -42,3 +42,9 @@ Publication/provider failures must leave the local verified set intact and retry
 ## Validation boundary
 
 The branch is implementation groundwork, not a claim of codec/platform acceptance. Milestone validation still needs representative MP4/MOV, VFR, missing-audio, long-GOP and damaged-media samples on the intended worker images, plus actual object-store publication and Django persistence integration. Those tests should be batched once the worker integration boundary is ready rather than repeatedly transcoding during intermediate development.
+
+New worker artifacts retain the FFprobe video stream time base and original integer
+frame timestamps for the canonical timeline importer. Video selection uses the
+video-stream ordinal while frame matching uses the container stream index.
+Older artifacts still expose their recorded seconds through the legacy handoff.
+Re-probe the original media when integer timestamps are required for an older artifact.

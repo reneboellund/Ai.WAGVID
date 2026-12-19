@@ -129,15 +129,16 @@ def parse_ffprobe_frames(
 ) -> CanonicalTimeline:
     data = json.loads(payload) if isinstance(payload, str) else payload
     streams = [item for item in data.get("streams", []) if item.get("codec_type") == "video"]
-    if stream_index >= len(streams):
+    if not 0 <= stream_index < len(streams):
         raise ValueError("requested video stream is unavailable")
     try:
         time_base = Fraction(streams[stream_index]["time_base"])
     except (KeyError, ValueError, ZeroDivisionError) as error:
         raise ValueError("video stream has invalid time_base") from error
+    container_index = int(streams[stream_index].get("index", stream_index))
     source_frames = [
         item for item in data.get("frames", [])
-        if item.get("media_type") in (None, "video") and int(item.get("stream_index", stream_index)) == stream_index
+        if item.get("media_type") in (None, "video") and int(item.get("stream_index", container_index)) == container_index
     ]
     frames = []
     for index, item in enumerate(source_frames):

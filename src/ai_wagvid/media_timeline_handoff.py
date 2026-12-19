@@ -46,6 +46,12 @@ def ffprobe_import_payload(timeline: Mapping[str, object]) -> dict:
     frames = timeline.get("frames")
     if not isinstance(frames, list) or not frames:
         raise MediaWorkerError("Worker timeline contains no frames")
+    probe = timeline.get("ffprobe_payload")
+    if isinstance(probe, dict) and probe.get("streams"):
+        if not isinstance(probe.get("frames"), list) or len(probe["frames"]) != len(frames):
+            raise MediaWorkerError("FFprobe frame count differs from the worker timeline")
+        return probe
+
     result = []
     previous = float("-inf")
     for expected_index, frame in enumerate(frames):

@@ -105,6 +105,7 @@ class ProbeArtifact:
     last_timestamp_seconds: float
     variable_frame_rate_observed: bool
     frames: tuple[FrameRecord, ...]
+    ffprobe_payload: dict
 
 
 @dataclass(frozen=True)
@@ -198,7 +199,9 @@ def ffprobe_frames_command(tools: WorkerTools, source: Path) -> list[str]:
         "-select_streams", "v:0",
         "-show_frames",
         "-show_entries",
-        "frame=best_effort_timestamp_time,pts_time,pkt_duration_time,key_frame",
+        "stream=index,codec_type,time_base:"
+        "frame=stream_index,pts,pkt_dts,best_effort_timestamp,duration,key_frame,"
+        "best_effort_timestamp_time,pts_time,pkt_duration_time",
         "-of", "json",
         str(source),
     ]
@@ -416,6 +419,7 @@ def _probe_to_json(artifact: ProbeArtifact) -> dict:
         "last_timestamp_seconds": artifact.last_timestamp_seconds,
         "variable_frame_rate_observed": artifact.variable_frame_rate_observed,
         "frames": [asdict(frame) for frame in artifact.frames],
+        "ffprobe_payload": artifact.ffprobe_payload,
     }
 
 
@@ -533,6 +537,7 @@ def process_media(
             last_timestamp_seconds=frames[-1].best_effort_timestamp_time,
             variable_frame_rate_observed=_vfr_observed(frames),
             frames=frames,
+            ffprobe_payload=json.loads(probe_result.stdout),
         )
         probe_path = directory / "frame-timeline.json"
         write_atomic_json(probe_path, _probe_to_json(probe))
