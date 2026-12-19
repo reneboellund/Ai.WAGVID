@@ -1,5 +1,10 @@
 # Ai.WAGVID
 
+[Official application](https://ai-wagvid.gymnastik.app) · [Cloudflare deployment](docs/CLOUDFLARE.md) · [GitHub releases](https://github.com/reneboellund/Ai.WAGVID/releases)
+
+**0.1.0-alpha.1** is an early video-review build. Qualified rule review and real-world model validation remain open.
+
+
 **Evidence-based WAG/MAG video analysis for score review, judging research and athlete development**
 
 > Status: active internal research and development. The repository contains a runnable Django

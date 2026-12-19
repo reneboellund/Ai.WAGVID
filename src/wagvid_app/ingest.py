@@ -13,7 +13,7 @@ from ai_wagvid.media_timeline import sha256_stream
 from .media_processing import queue_media_review
 from .models import ExternalMediaReference, MediaAsset, UploadSession
 from .operations import UploadRequest, open_upload
-from .storage import LocalObjectStore, ObjectIntegrityError
+from .storage import ObjectIntegrityError, object_store
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mts", ".m2ts"}
 
@@ -65,7 +65,7 @@ def import_review_video(*, organization, actor, video, gymnast, kind, recorded_a
     )
     extension = PurePosixPath(filename).suffix.lower()
     key = f"originals/{organization.pk}/web/{capture_id}/source{extension}"
-    stored = LocalObjectStore().put_verified(key, video, expected_sha256=digest, expected_size=size)
+    stored = object_store().put_verified(key, video, expected_sha256=digest, expected_size=size)
     with transaction.atomic():
         session, _ = open_upload(organization, request)
         if session.state == UploadSession.State.COMPLETED:

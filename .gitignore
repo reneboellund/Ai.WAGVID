@@ -13,3 +13,9 @@ android/local.properties
 android/**/build/
 *.apk
 *.aab
+node_modules/
+.wrangler/
+.dev.vars*
+.env.*
+release/manifest.build.json
+release/dist/

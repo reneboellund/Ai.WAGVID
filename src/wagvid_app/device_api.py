@@ -35,7 +35,7 @@ from .models import (
     UploadSession,
 )
 from .operations import UploadRequest, checkpoint_upload, open_upload
-from .storage import LocalObjectStore, ObjectIntegrityError
+from .storage import ObjectIntegrityError, object_store
 
 
 def authenticate_device(request: HttpRequest) -> Device | None:
@@ -328,13 +328,15 @@ def upload_chunk(request: HttpRequest, upload_id: UUID) -> JsonResponse:
         if not payload or len(payload) > limit:
             raise ValueError("invalid upload chunk size")
         key = f"uploads/{device.organization_id}/{session.id}.partial"
-        received = LocalObjectStore().append_chunk(
+        received = object_store().append_chunk(
             key,
             io.BytesIO(payload),
             offset=offset,
             max_bytes=limit,
         )
         checkpoint_upload(session.id, received)
+    except OSError:
+        return JsonResponse({"error": "storage-unavailable"}, status=503)
     except (KeyError, TypeError, ValueError) as error:
         return JsonResponse({"error": "invalid-upload-chunk", "detail": str(error)}, status=409)
     return JsonResponse({"upload_id": str(session.id), "received_bytes": received})
@@ -361,7 +363,7 @@ def upload_finalize(request: HttpRequest, upload_id: UUID) -> JsonResponse:
     partial_key = f"uploads/{device.organization_id}/{session.id}.partial"
     final_key = f"originals/{device.organization_id}/{session.capture_id}/{session.local_filename}"
     try:
-        stored = LocalObjectStore().finalize_partial(
+        stored = object_store().finalize_partial(
             partial_key,
             final_key,
             expected_size=session.expected_bytes,
@@ -374,6 +376,8 @@ def upload_finalize(request: HttpRequest, upload_id: UUID) -> JsonResponse:
         session.last_error = str(error)
         session.save(update_fields=["state", "last_error", "updated_at"])
         return JsonResponse({"error": "upload-verification-failed"}, status=409)
+    except OSError:
+        return JsonResponse({"error": "storage-unavailable"}, status=503)
     media = register_upload(session, stored)
     if settings.WAGVID_PREPARE_UPLOADS:
         queue_media_review(media)

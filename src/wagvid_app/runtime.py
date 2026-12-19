@@ -7,6 +7,7 @@ from django.db import connection
 from django.utils import timezone
 
 from .models import AnalysisJob, SystemAlert, WorkerNode
+from .storage import object_store
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,11 @@ def probe_database() -> RuntimeProbe:
 
 
 def probe_object_storage() -> RuntimeProbe:
+    if getattr(settings, "WAGVID_R2_BUCKET", None):
+        try:
+            object_store().probe()
+        except OSError:
+            return RuntimeProbe("object-storage", "unavailable", "R2 bucket is unavailable")
     root = settings.WAGVID_OBJECT_ROOT
     root.mkdir(parents=True, exist_ok=True)
     free = disk_usage(root).free

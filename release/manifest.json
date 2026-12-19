@@ -1,9 +1,16 @@
 {
   "schema": "ai.wagvid.release-manifest.v1",
-  "version": "0.1.0-dev",
+  "version": "0.1.0-alpha.1",
   "git_sha": "development",
-  "migration_heads": ["wagvid_app.0022_kiganotification"],
-  "config_migrations": [],
-  "android": {"minimum_api": 26, "protocol": "device-api-v1"},
-  "rollback": {"code_only": true, "database_restore_required_after_forward_only_migrations": true}
+  "supported_postgresql": ["17"],
+  "migration_heads": ["wagvid_app.0024_reviewed_scoring_annotations"],
+  "schemas": {"config": "v1", "storage": "v1", "rules": "v1", "models": "v1"},
+  "upgrade_from": {"direct": []},
+  "android": {"min_protocol": 1, "max_protocol": 1, "min_app_version": "0.1.0"},
+  "rollback": {
+    "code_only_supported": false,
+    "database_restore_required_after_migration": true,
+    "notes": "First preview for a fresh database. Preserve existing volumes and restore separately."
+  },
+  "required_preflight": ["postgresql-tls", "private-r2", "django-configuration", "migration-state"]
 }

@@ -61,6 +61,7 @@ class ReviewVideoForm(forms.Form):
 
     def __init__(self, *args, organization, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["video"].help_text += f" · maks. {settings.WAGVID_MAX_UPLOAD_BYTES // 1024**2} MiB"
         self.fields["gymnast"].queryset = organization.gymnasts.filter(archived_at__isnull=True)
         self.fields["routine"].queryset = organization.routines.select_related(
             "event", "gymnast"

@@ -18,7 +18,7 @@ from ai_wagvid.media_timeline import (
 )
 
 from .models import MediaAsset
-from .storage import LocalObjectStore, ObjectIntegrityError
+from .storage import LocalObjectStore, ObjectIntegrityError, object_store
 
 TIMELINE_SCHEMA_VERSION = "canonical-media-timeline-v1"
 _MAX_MANIFEST_BYTES = 64 * 1024 * 1024
@@ -122,7 +122,7 @@ def persist_media_timeline(
     if len(content) > _MAX_MANIFEST_BYTES:
         raise ObjectIntegrityError("canonical timeline manifest exceeds safety limit")
     digest = hashlib.sha256(content).hexdigest()
-    (store or LocalObjectStore()).put_verified(
+    (store or object_store()).put_verified(
         timeline_object_key(media),
         BytesIO(content),
         expected_size=len(content),
@@ -134,12 +134,15 @@ def persist_media_timeline(
 def load_media_timeline(
     media: MediaAsset, *, store: LocalObjectStore | None = None
 ) -> CanonicalTimeline:
-    object_store = store or LocalObjectStore()
+    backend = store or object_store()
     key = timeline_object_key(media)
-    stored = object_store.inspect(key)
-    if stored.size > _MAX_MANIFEST_BYTES:
-        raise ObjectIntegrityError("canonical timeline manifest exceeds safety limit")
-    with object_store.open_read(key) as source:
+    if hasattr(backend, "verified_open"):
+        stored, stream = backend.verified_open(key)
+    else:
+        stored, stream = backend.inspect(key), backend.open_read(key)
+    with stream as source:
+        if stored.size > _MAX_MANIFEST_BYTES:
+            raise ObjectIntegrityError("canonical timeline manifest exceeds safety limit")
         content = source.read(_MAX_MANIFEST_BYTES + 1)
     if len(content) != stored.size:
         raise ObjectIntegrityError("canonical timeline manifest size changed during read")
@@ -151,6 +154,6 @@ def load_media_timeline(
 
 def timeline_exists(media: MediaAsset, *, store: LocalObjectStore | None = None) -> bool:
     try:
-        return (store or LocalObjectStore()).exists(timeline_object_key(media))
+        return (store or object_store()).exists(timeline_object_key(media))
     except ValueError:
         return False

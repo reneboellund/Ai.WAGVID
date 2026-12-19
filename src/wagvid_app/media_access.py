@@ -30,7 +30,7 @@ from .object_access import (
     verify_object_access,
 )
 from .organization_context import active_organization
-from .storage import LocalObjectStore, ObjectIntegrityError
+from .storage import ObjectIntegrityError, object_store
 
 
 @dataclass(frozen=True)
@@ -156,13 +156,15 @@ def download_media_object(request, media_id):
         )
         if grant.content_sha256 != video.sha256:
             raise ObjectAccessDenied("object checksum scope mismatch")
-        store = LocalObjectStore()
-        stored = store.inspect(video.key)
+        store = object_store()
+        stored, source = store.verified_open(video.key)
         if stored.sha256 != video.sha256:
+            source.close()
             raise ObjectIntegrityError("stored object checksum differs from media record")
-        source = store.open_read(video.key)
     except (ObjectAccessDenied, ObjectIntegrityError, FileNotFoundError, ValueError):
         return JsonResponse({"error": "object-access-denied"}, status=403)
+    except OSError:
+        return JsonResponse({"error": "storage-unavailable"}, status=503)
 
     range_header = request.headers.get("Range")
     if range_header:

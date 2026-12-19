@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import tempfile
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -42,7 +43,7 @@ from .operations import (
     report_analysis_progress,
     require_active_lease,
 )
-from .storage import LocalObjectStore, ObjectIntegrityError
+from .storage import ObjectIntegrityError, object_store
 
 logger = logging.getLogger(__name__)
 MEDIA_PROFILE = "media-review-v1"
@@ -106,7 +107,7 @@ class LocalMediaPublication:
         self.media = media
         self.store = store
         self.prefix = f"organizations/{media.organization_id}/"
-        self.provider_id = f"local:{media.organization_id}:{media.pk}"
+        self.provider_id = f"{getattr(store, 'provider', 'local')}:{media.organization_id}:{media.pk}"
 
     def put_verified_file(
         self, *, key, local_path, expected_sha256, expected_size, metadata, idempotency_key,
@@ -164,6 +165,14 @@ def _work_directory(job, source_path, profile):
 
 
 def _prepare(job, worker, *, tools, runner, store):
+    if getattr(store, "provider", None) == "r2":
+        # The container filesystem is only per-attempt scratch. Completed artifacts live in R2.
+        with tempfile.TemporaryDirectory(dir=settings.WAGVID_MEDIA_WORK_ROOT) as staging:
+            return _process_source(job, worker, tools=tools, runner=runner, store=store, staging=Path(staging))
+    return _process_source(job, worker, tools=tools, runner=runner, store=store, staging=None)
+
+
+def _process_source(job, worker, *, tools, runner, store, staging):
     media = job.media
     if (
         media.organization_id != job.organization_id
@@ -184,9 +193,13 @@ def _prepare(job, worker, *, tools, runner, store):
         )
 
     progress("verify-source", 5)
-    source_path = store.local_path(media.object_key)
     profile = ProxyProfile()
-    root = _work_directory(job, source_path, profile)
+    if staging:
+        source_path = store.materialize(media.object_key, staging)
+        root = staging / "processing"
+    else:
+        source_path = store.local_path(media.object_key)
+        root = _work_directory(job, source_path, profile)
     progress("probe-and-transcode", 15)
     manifest = process_media(
         source_path,
@@ -279,7 +292,7 @@ def run_next_media_job(worker, *, tools=None, runner=None, store=None):
         try:
             prepared = _prepare(
                 job, worker, tools=tools or WorkerTools(), runner=runner,
-                store=store or LocalObjectStore(),
+                store=store or object_store(),
             )
             _finish(job, worker, prepared)
         except (MediaWorkerError, OSError, ValueError) as error:

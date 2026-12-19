@@ -100,6 +100,9 @@ class LocalObjectStore:
     def open_read(self, key: str) -> BinaryIO:
         return self.local_path(key).open("rb")
 
+    def verified_open(self, key: str) -> tuple[StoredObject, BinaryIO]:
+        return self.inspect(key), self.open_read(key)
+
     def append_chunk(self, key: str, source: BinaryIO, *, offset: int, max_bytes: int) -> int:
         destination = self._io_path(self._path(key))
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -151,3 +154,12 @@ class LocalObjectStore:
         stored = self._publish_verified(partial, final_key, size, actual_sha256)
         partial.unlink(missing_ok=True)
         return stored
+
+
+def object_store():
+    """Select one durable backend. A failing remote store never falls back to local disk."""
+    if getattr(settings, "WAGVID_R2_BUCKET", None):
+        from .r2_storage import R2ObjectStore
+
+        return R2ObjectStore()
+    return LocalObjectStore()

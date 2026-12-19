@@ -36,6 +36,7 @@ def upgrade_preflight(*, target_manifest: dict, maximum_backup_age_hours: int = 
             support_state__in=["validated", "unvalidated"]
         ).values_list("id", flat=True)
     )
+    rollback = target_manifest.get("rollback", {})
     checks = {
         "verified_backup": bool(latest),
         "migration_path_known": bool(target_heads) and set(current_heads).issubset(set(target_heads)),
@@ -43,7 +44,7 @@ def upgrade_preflight(*, target_manifest: dict, maximum_backup_age_hours: int = 
         "active_uploads": active_uploads,
         "storage_blockers": [str(value) for value in storage_blockers],
         "target_release": target_manifest.get("version", ""),
-        "rollback_compatible": bool(target_manifest.get("rollback", {}).get("code_only")),
+        "rollback_compatible": bool(rollback.get("code_only_supported", rollback.get("code_only"))),
     }
     blockers = []
     if not checks["verified_backup"]:
