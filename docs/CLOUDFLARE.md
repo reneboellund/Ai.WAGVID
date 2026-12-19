@@ -34,7 +34,13 @@ responses and bypass caching for the signed media endpoint.
 Use Worker **Settings → Variables and Secrets**. Add the values as **secrets**.
 Keep them out of source control, build variables, Docker layers and the release archive.
 See [passing secrets to the container](https://developers.cloudflare.com/containers/examples/env-vars-and-secrets/).
-The Worker passes only the required fields into the container. Missing settings return HTTP 503.
+The Worker passes only the required fields into the container.
+
+Before any application secrets are set, only GET and HEAD on `/` serve a public release page.
+It uses the bundled application stylesheet, links to the published source and never starts
+the container. Login, uploads, health and readiness return HTTP 503. With a partial
+configuration the whole site returns HTTP 503. Once all required settings are present,
+the Worker delegates requests to Django. Monitor `/ready/` to check application readiness.
 
 | Secret | Value |
 | --- | --- |
@@ -54,14 +60,20 @@ Finish resumable uploads within that window. Preserve original media and derived
 Cloudflare [conditional creates](https://developers.cloudflare.com/r2/api/s3/conditional-operations/)
 and SHA-256 checks protect existing objects against accidental replacement.
 
-## First launch
+## Release acceptance
 
-1. Deploy from the production branch. The first request starts the container.
-2. Open [health](https://ai-wagvid.gymnastik.app/health/) and [readiness](https://ai-wagvid.gymnastik.app/ready/).
+A successful production deployment on Cloudflare completes this alpha release.
+No manual live acceptance test is required. Application readiness is tracked separately
+and depends on the database, private storage and runtime secrets.
+
+## Enabling the application after deployment
+
+1. Set the runtime secrets and deploy from the production branch. The first request starts the container.
+2. The operator can check [health](https://ai-wagvid.gymnastik.app/health/) and [readiness](https://ai-wagvid.gymnastik.app/ready/).
    Allow for initial startup and migrations. Expect HTTP 200 and a ready status.
 3. Sign in at [the login page](https://ai-wagvid.gymnastik.app/accounts/login/) as `admin`.
    Remove `WAGVID_BOOTSTRAP_PASSWORD` after verifying access and redeploy. The stored password is preserved.
-4. Verify access controls and storage with a short synthetic clip before entering real athlete data.
+4. Keep real athlete data out of the system until access controls and private storage are verified.
    Browser and device uploads on this alpha are capped at 90 MiB per recording.
    Processing runs while the container is active. It sleeps after 15 minutes without requests.
    New traffic wakes it and expired processing leases can be reclaimed.

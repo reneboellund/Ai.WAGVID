@@ -1,5 +1,6 @@
 import { Container } from "@cloudflare/containers";
 import { env } from "cloudflare:workers";
+import releasePage from "../../release/dist/welcome.html";
 
 const HOST = "ai-wagvid.gymnastik.app";
 const REQUIRED = [
@@ -34,6 +35,21 @@ export default {
       return Response.redirect(url.href, 308);
     }
     const missing = REQUIRED.filter((name) => !bindings[name]);
+    // Before first setup, publish only the release details. Never hide a partial
+    // configuration, an unhealthy container or a failed readiness check.
+    if (missing.length === REQUIRED.length && !bindings.WAGVID_BOOTSTRAP_PASSWORD
+        && url.pathname === "/" && ["GET", "HEAD"].includes(request.method)) {
+      return new Response(request.method === "HEAD" ? null : releasePage, {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+          "Referrer-Policy": "no-referrer",
+          "X-Content-Type-Options": "nosniff",
+          "X-Robots-Tag": "noindex",
+        },
+      });
+    }
     if (missing.length) {
       console.error("Missing runtime settings", missing.join(", "));
       return unavailable();

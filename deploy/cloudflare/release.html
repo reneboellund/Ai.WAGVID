@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#06100f">
+  <title>Ai.WAGVID · Første alfaudgave</title>
+  <style>
+    /* APP_STYLES */
+    .login-page { overflow-y: auto; --muted: #9ab5ad; }
+    .login-shell { grid-template-columns: minmax(0, 1fr) minmax(355px, 415px); }
+    .login-story { gap: 42px; }
+    .login-copy h1 span { color: var(--mint); }
+    .login-copy > p:last-child { max-width: 48ch; }
+    .release-version { color: var(--text-soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .login-card h2 { line-height: 1.18; font-size: 28px; }
+    .login-card > p:not(.eyebrow) { color: var(--text-soft); margin: 16px 0 24px; }
+    .login-card .button { margin-top: 10px; font-size: 14px; }
+    @media (max-width: 960px) {
+      .login-shell { grid-template-columns: minmax(0, 1fr); width: min(560px, calc(100% - 40px)); align-content: center; gap: 26px; }
+      .login-story { min-height: 0; gap: 26px; }
+      .login-copy h1 { font-size: clamp(36px, 9.6vw, 56px); }
+    }
+  </style>
+</head>
+<body class="login-page">
+  <div class="login-ambient" aria-hidden="true"><span></span><span></span></div>
+  <main class="login-shell">
+    <section class="login-story">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span class="brand-copy"><strong>Ai.WAGVID</strong><small>Idrætsgymnastik · WAG &amp; MAG</small></span>
+      </div>
+      <div class="login-copy">
+        <p class="eyebrow">Videoanalyse</p>
+        <h1>Se øvelsen.<br><span>Find detaljen.</span></h1>
+        <p>Med Ai.WAGVID kan trænere og dommere gennemgå en øvelse billede for billede og knytte kommentarer til det præcise øjeblik i videoen.</p>
+      </div>
+      <div class="release-version">Ai.WAGVID &nbsp;·&nbsp; v{{VERSION}}</div>
+    </section>
+    <section class="surface login-card" aria-labelledby="release-heading">
+      <p class="eyebrow">Første alfaudgave</p>
+      <h2 id="release-heading">Kildekoden er klar</h2>
+      <p>Du kan hente den første udgave nu. Vi åbner for login og upload af videoer, når webappen er sat op.</p>
+      <a class="button button-primary button-lg" href="https://github.com/reneboellund/Ai.WAGVID/releases/tag/v{{VERSION}}">
+        Se udgivelsen på GitHub
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+      </a>
+      <a class="button button-lg" href="https://github.com/reneboellund/Ai.WAGVID/releases/download/v{{VERSION}}/Ai.WAGVID-v{{VERSION}}.zip">
+        Hent kildekode (ZIP)
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+      </a>
+    </section>
+  </main>
+</body>
+</html>

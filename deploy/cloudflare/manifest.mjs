@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const manifest = JSON.parse(readFileSync("release/manifest.json", "utf8"));
 let sha = process.env.WORKERS_CI_COMMIT_SHA;
@@ -19,4 +19,11 @@ if (manifest.migration_heads.join() !== "wagvid_app." + migration.slice(0, -3)) 
 }
 manifest.git_sha = sha;
 writeFileSync("release/manifest.build.json", JSON.stringify(manifest, null, 2) + "\n");
+
+// Package the public release page with the same stylesheet as the sign-in screen.
+const template = readFileSync("deploy/cloudflare/release.html", "utf8");
+const styles = readFileSync("src/wagvid_app/static/wagvid/app.css", "utf8");
+const page = template.replaceAll("{{VERSION}}", manifest.version).replace("/* APP_STYLES */", () => styles);
+mkdirSync("release/dist", { recursive: true });
+writeFileSync("release/dist/welcome.html", page);
 console.log("Ai.WAGVID", manifest.version, sha);
