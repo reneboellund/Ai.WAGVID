@@ -48,3 +48,11 @@ frame timestamps for the canonical timeline importer. Video selection uses the
 video-stream ordinal while frame matching uses the container stream index.
 Older artifacts still expose their recorded seconds through the legacy handoff.
 Re-probe the original media when integer timestamps are required for an older artifact.
+
+To register a worker timeline with Django, pass the probe_artifact_sha256 from
+the processing manifest and the ID of the stored MediaAsset:
+
+    python manage.py import_media_timeline MEDIA_ID frame-timeline.json --worker-artifact-sha256 DIGEST
+
+The importer checks both the artifact digest and the source media binding before
+persisting the timeline. Raw FFprobe JSON imports keep their existing syntax.
