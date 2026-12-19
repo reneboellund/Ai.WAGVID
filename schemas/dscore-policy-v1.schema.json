@@ -64,6 +64,7 @@
       "required": ["group"],
       "properties": {
         "group": {"type": "string", "minLength": 1},
+        "source_rule_id": {"$ref": "#/$defs/sourceRule"},
         "minimum_counted": {"type": "integer", "minimum": 0},
         "maximum_counted": {"type": ["integer", "null"], "minimum": 0}
       }
@@ -74,6 +75,7 @@
       "required": ["max_counted_elements"],
       "properties": {
         "max_counted_elements": {"type": ["integer", "null"], "minimum": 0},
+        "source_rule_id": {"$ref": "#/$defs/sourceRule"},
         "repetition_limit_per_key": {"type": "integer", "minimum": 1},
         "quotas": {"type": "array", "items": {"$ref": "#/$defs/quota"}}
       }

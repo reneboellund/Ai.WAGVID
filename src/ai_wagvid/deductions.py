@@ -313,9 +313,9 @@ class DeductionDecisionLedger:
         decisions: Iterable[DeductionDecision] = (),
     ) -> None:
         self.policy = policy
-        self._proposals = {item.candidate_id: item for item in proposals}
-        if len(self._proposals) != len(tuple(proposals)):
-            # This path is only reachable for re-iterable input; normal callers use tuples.
+        proposal_items = tuple(proposals)
+        self._proposals = {item.candidate_id: item for item in proposal_items}
+        if len(self._proposals) != len(proposal_items):
             raise DeductionError("proposal candidate IDs must be unique")
         self._decisions: dict[str, DeductionDecision] = {}
         for decision in decisions:
@@ -472,7 +472,9 @@ def build_deduction_ledger(
         raise DeductionError("proposal candidate IDs must be unique")
     if decisions.policy.digest != policy.digest:
         raise DeductionError("decision ledger belongs to a different deduction policy")
-    if {item.candidate_id for item in decisions.proposals} != set(proposal_ids):
+    if {item.candidate_id: item.digest for item in decisions.proposals} != {
+        item.candidate_id: item.digest for item in proposal_items
+    }:
         raise DeductionError("decision ledger proposal set differs from requested deduction ledger")
 
     accepted: list[AcceptedDeductionEntry] = []

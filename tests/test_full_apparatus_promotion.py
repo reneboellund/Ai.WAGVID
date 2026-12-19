@@ -58,7 +58,7 @@ def base_inputs():
     )
     rulepack = RulepackReadiness(
         rulepack_id=binding.rulepack_id, ready=True, blockers=(),
-        manifest_sha256="c"*64, source_ids=("source",),
+        manifest_sha256=binding.rulepack_digest, source_ids=("source",),
     )
     return model, binding, facts, ledger, benchmark, rulepack
 

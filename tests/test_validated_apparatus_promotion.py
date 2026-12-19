@@ -83,7 +83,7 @@ def test_reviewed_frozen_rulepack_allows_base_gate_result():
         rulepack_id=binding.rulepack_id,
         ready=True,
         blockers=(),
-        manifest_sha256="c"*64,
+        manifest_sha256=binding.rulepack_digest,
         source_ids=("wag-source",),
     )
     decision = evaluate_validated_apparatus_promotion(
@@ -92,3 +92,17 @@ def test_reviewed_frozen_rulepack_allows_base_gate_result():
     )
     assert decision.status is PromotionStatus.INTEGRATED_POST_ROUTINE
     assert decision.blockers == ()
+
+
+def test_a_different_manifest_with_the_same_id_blocks_promotion():
+    model, binding, facts, ledger, benchmark = fixtures()
+    readiness = RulepackReadiness(
+        rulepack_id=binding.rulepack_id, ready=True, blockers=(),
+        manifest_sha256="c" * 64, source_ids=("wag-source",),
+    )
+    decision = evaluate_validated_apparatus_promotion(
+        model=model, binding=binding, accepted_facts=facts,
+        benchmark=benchmark, dscore_ledger=ledger, rulepack_readiness=readiness,
+    )
+    assert decision.status is PromotionStatus.BLOCKED
+    assert "rulepack-manifest-digest-mismatch" in decision.blockers

@@ -317,7 +317,10 @@ def evaluate_apparatus_promotion(
     else:
         if dscore_ledger.apparatus is not model.apparatus:
             blockers.append("dscore-ledger-apparatus-mismatch")
-        if dscore_ledger.rulepack_digest != binding.rulepack_digest:
+        if (
+            dscore_ledger.rulepack_id != binding.rulepack_id
+            or dscore_ledger.rulepack_digest != binding.rulepack_digest
+        ):
             blockers.append("dscore-ledger-rulepack-mismatch")
         if dscore_ledger.policy_digest != binding.dscore_policy_digest:
             blockers.append("dscore-ledger-policy-mismatch")

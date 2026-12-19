@@ -50,3 +50,9 @@ Every promoted apparatus model card must include:
 ## Current status
 
 The promotion gate itself can be tested with synthetic policies/results. Such tests validate integration logic only; they do **not** validate gymnastics model quality. Real apparatus promotion remains blocked until rights-cleared, reproducible model benchmark runs and qualified rulepack validation have been performed.
+
+The release gate compares the verified manifest digest with the binding used
+for scoring and benchmarks. A matching rulepack ID alone cannot authorize an
+artifact from a different revision. The operational loader also checks source
+pins, reviewer-bound bytes and executable test vectors. See
+[RULES_GOVERNANCE.md](RULES_GOVERNANCE.md) for the candidate verification command.

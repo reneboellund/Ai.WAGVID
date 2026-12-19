@@ -6,8 +6,11 @@ not treat that as a release-approved scoring source.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 
 
 class RulepackPromotionError(ValueError):
@@ -21,6 +24,26 @@ class RulepackReadiness:
     blockers: tuple[str, ...]
     manifest_sha256: str | None
     source_ids: tuple[str, ...]
+
+
+def manifest_digest(manifest: Mapping[str, object]) -> str:
+    """Hash the canonical manifest, excluding only its own checksum field."""
+    content = {key: value for key, value in manifest.items() if key != "manifest_sha256"}
+    encoded = json.dumps(content, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _has_review(review: object) -> bool:
+    if not isinstance(review, Mapping):
+        return False
+    for field in ("reviewer", "qualification_ref", "decision_ref", "reviewed_at"):
+        if not isinstance(review.get(field), str) or not review[field].strip():
+            return False
+    try:
+        date.fromisoformat(review["reviewed_at"])
+    except ValueError:
+        return False
+    return True
 
 
 def evaluate_rulepack_readiness(
@@ -39,8 +62,16 @@ def evaluate_rulepack_readiness(
         blockers.append("rulepack-manifest-not-approved")
     if not _is_sha256(manifest_sha):
         blockers.append("rulepack-manifest-sha256-missing-or-invalid")
-    if not isinstance(review, Mapping) or not review:
+    elif manifest_sha != manifest_digest(manifest):
+        blockers.append("rulepack-manifest-digest-mismatch")
+    if not manifest.get("effective_from"):
+        blockers.append("rulepack-effective-date-unconfirmed")
+    if not _has_review(review):
         blockers.append("rulepack-review-metadata-missing")
+    source_hashes = manifest.get("source_sha256")
+    if not isinstance(source_hashes, Mapping) or set(source_hashes) != set(source_ids):
+        blockers.append("rulepack-source-hash-set-mismatch")
+        source_hashes = {}
 
     sources_raw = registry.get("sources")
     if not isinstance(sources_raw, Sequence) or isinstance(sources_raw, (str, bytes)):
@@ -50,6 +81,8 @@ def evaluate_rulepack_readiness(
         if not isinstance(source, Mapping):
             raise RulepackPromotionError("registry source must be an object")
         source_id = _required_string(source, "id")
+        if source_id in sources_by_id:
+            blockers.append(f"rulepack-source-duplicate:{source_id}")
         sources_by_id[source_id] = source
 
     for source_id in source_ids:
@@ -62,12 +95,25 @@ def evaluate_rulepack_readiness(
         if source.get("interpretation_status") != "approved":
             blockers.append(f"rulepack-source-not-approved:{source_id}")
         source_review = source.get("review")
-        if not isinstance(source_review, Mapping) or not source_review:
+        if not _has_review(source_review):
             blockers.append(f"rulepack-source-review-missing:{source_id}")
-        retention = source.get("retention")
-        if retention in {"licensed-copy", "archived-copy"} and not _is_sha256(source.get("content_sha256")):
-            blockers.append(f"rulepack-retained-source-hash-missing:{source_id}")
+        digest = source.get("content_sha256")
+        if not _is_sha256(digest):
+            blockers.append(f"rulepack-source-hash-missing:{source_id}")
+        elif source_hashes.get(source_id) != digest:
+            blockers.append(f"rulepack-source-hash-mismatch:{source_id}")
+        if isinstance(source_review, Mapping) and source_review.get("content_sha256") != digest:
+            blockers.append(f"rulepack-source-review-digest-mismatch:{source_id}")
+        effective = source.get("effective_from")
+        start = manifest.get("effective_from")
+        end = source.get("effective_until")
+        if not isinstance(effective, str):
+            blockers.append(f"rulepack-source-effective-date-unconfirmed:{source_id}")
+        elif isinstance(start, str) and (start < effective or (isinstance(end, str) and start > end)):
+            blockers.append(f"rulepack-source-outside-effective-period:{source_id}")
 
+    artifact_hashes = {}
+    covered = set()
     artifacts = manifest.get("artifacts")
     if not isinstance(artifacts, Sequence) or isinstance(artifacts, (str, bytes)):
         blockers.append("rulepack-artifacts-invalid")
@@ -81,6 +127,22 @@ def evaluate_rulepack_readiness(
             digest = artifact.get("sha256") or artifact.get("content_sha256")
             if not _is_sha256(digest):
                 blockers.append(f"rulepack-artifact-hash-missing:{index}")
+            path = artifact.get("path")
+            if not isinstance(path, str) or not path or path in artifact_hashes:
+                blockers.append(f"rulepack-artifact-path-invalid:{index}")
+                continue
+            artifact_hashes[path] = digest
+            kind, apparatus = artifact.get("kind"), artifact.get("apparatus")
+            if isinstance(kind, str) and isinstance(apparatus, str):
+                if kind in {"apparatus", "deductions"} and (kind, apparatus) in covered:
+                    blockers.append(f"rulepack-duplicate-policy:{kind}:{apparatus}")
+                covered.add((kind, apparatus))
+    if isinstance(review, Mapping) and review.get("artifact_sha256") != artifact_hashes:
+        blockers.append("rulepack-reviewed-artifacts-mismatch")
+    for apparatus in ("VT", "UB", "BB", "FX"):
+        for kind in ("apparatus", "tests"):
+            if (kind, apparatus) not in covered:
+                blockers.append(f"rulepack-artifact-required:{apparatus}:{kind}")
 
     normalized = tuple(sorted(set(blockers)))
     return RulepackReadiness(

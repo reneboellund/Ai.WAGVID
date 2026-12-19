@@ -69,6 +69,7 @@ class CountingQuota:
     group: str
     minimum_counted: int = 0
     maximum_counted: int | None = None
+    source_rule_id: str | None = None
 
     def __post_init__(self) -> None:
         if not self.group or self.minimum_counted < 0:
@@ -84,6 +85,7 @@ class CountingPolicy:
     max_counted_elements: int | None
     repetition_limit_per_key: int = 1
     quotas: tuple[CountingQuota, ...] = ()
+    source_rule_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.max_counted_elements is not None and self.max_counted_elements < 0:
@@ -244,6 +246,8 @@ class AcceptedConnectionFact:
     def __post_init__(self) -> None:
         if not self.connection_id or not self.left_fact_id or not self.right_fact_id:
             raise DScoreError("connection identity and endpoint facts are required")
+        if not isinstance(self.continuous, bool):
+            raise DScoreError("connection continuity must be a boolean")
         if self.left_fact_id == self.right_fact_id:
             raise DScoreError("connection endpoints must be different facts")
 
@@ -433,12 +437,19 @@ class DeterministicDScoreEngine:
                     f"element fact {fact.fact_id} references unknown rulepack element(s): "
                     + ", ".join(sorted(unknown))
                 )
-        fact_ids = {item.fact_id for item in ordered}
+        fact_ids = {item.fact_id: item.sequence_index for item in ordered}
+        seen_pairs = set()
         for connection in connection_facts:
             if connection.left_fact_id not in fact_ids or connection.right_fact_id not in fact_ids:
                 raise DScoreError(
                     f"connection {connection.connection_id} references unknown element fact"
                 )
+            pair = (connection.left_fact_id, connection.right_fact_id)
+            if fact_ids[pair[0]] >= fact_ids[pair[1]]:
+                raise DScoreError("connection endpoints must follow chronological order")
+            if pair in seen_pairs:
+                raise DScoreError("a connection between the same facts cannot be scored twice")
+            seen_pairs.add(pair)
         adjustment_map = self.policy.adjustment_map
         for adjustment in adjustment_facts:
             if adjustment.rule_id not in adjustment_map:
@@ -871,7 +882,13 @@ def _policy_payload(policy: DScorePolicy) -> dict:
         "counting": {
             "max_counted_elements": policy.counting.max_counted_elements,
             "repetition_limit_per_key": policy.counting.repetition_limit_per_key,
-            "quotas": [asdict(item) for item in sorted(policy.counting.quotas, key=lambda value: value.group)],
+            "quotas": [
+                {key: value for key, value in asdict(item).items()
+                 if key != "source_rule_id" or value is not None}
+                for item in sorted(policy.counting.quotas, key=lambda value: value.group)
+            ],
+            **({"source_rule_id": policy.counting.source_rule_id}
+               if policy.counting.source_rule_id is not None else {}),
         },
         "composition": [asdict(item) for item in sorted(policy.composition, key=lambda value: value.requirement_id)],
         "connections": [

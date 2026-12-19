@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import date
 from pathlib import Path
 from typing import Any
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
+
+from ai_wagvid.rulepack_promotion import (
+    RulepackPromotionError,
+    evaluate_rulepack_readiness,
+    manifest_digest,
+)
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
@@ -64,7 +69,7 @@ def validate_registry(registry: dict[str, Any], schema: dict[str, Any]) -> list[
             errors.append(f"integrity:{source_id}: retained source needs content_sha256")
         start = source.get("effective_from")
         end = source.get("effective_until")
-        if isinstance(start, date) and isinstance(end, date) and end < start:
+        if isinstance(start, str) and isinstance(end, str) and end < start:
             errors.append(f"integrity:{source_id}: effective_until precedes effective_from")
 
     return sorted(errors)
@@ -92,6 +97,15 @@ def validate_manifest(
     if manifest.get("cycle") != registry.get("cycle"):
         errors.append("integrity: manifest cycle differs from registry cycle")
 
+    pins = manifest.get("source_sha256")
+    if isinstance(pins, dict):
+        if set(pins) != set(manifest.get("source_ids", [])):
+            errors.append("integrity: source_sha256 must cover exactly the listed sources")
+        for source_id, digest in pins.items():
+            if sources.get(source_id, {}).get("content_sha256") != digest:
+                errors.append(f"integrity: source digest differs from registry: {source_id}")
+    if manifest.get("manifest_sha256") and manifest.get("manifest_sha256") != manifest_digest(manifest):
+        errors.append("integrity: manifest SHA-256 mismatch")
     status = manifest.get("status")
     if status in {"reviewed", "approved"} and not manifest.get("review"):
         errors.append("integrity: reviewed/approved manifest needs review metadata")
@@ -109,6 +123,12 @@ def validate_manifest(
                 )
         if not manifest.get("manifest_sha256"):
             errors.append("integrity: approved manifest needs manifest_sha256")
+        if not errors:
+            try:
+                readiness = evaluate_rulepack_readiness(manifest=manifest, registry=registry)
+                errors.extend(f"integrity: {item}" for item in readiness.blockers)
+            except RulepackPromotionError as error:
+                errors.append(f"integrity: {error}")
 
     return sorted(errors)
 
@@ -123,8 +143,17 @@ def main() -> int:
     manifest_parser.add_argument("manifest", type=Path)
     manifest_parser.add_argument("--registry", type=Path, required=True)
     manifest_parser.add_argument("--schema", type=Path)
+    ready_parser = subparsers.add_parser("readiness", help="verify a local release rulepack")
+    ready_parser.add_argument("manifest", type=Path)
+    ready_parser.add_argument("--registry", type=Path, required=True)
     args = parser.parse_args()
     root = Path(__file__).parents[2]
+    if args.command == "readiness":
+        from .release import inspect_release
+
+        release = inspect_release(args.manifest, args.registry)
+        print(json.dumps(release.summary(), sort_keys=True, indent=2))
+        return 0 if release.ready else 1
     if args.command == "validate":
         schema_path = args.schema or root / "schemas" / "rule-registry-v1.schema.json"
         errors = validate_registry(load_yaml(args.registry), load_schema(schema_path))

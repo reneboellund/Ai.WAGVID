@@ -99,7 +99,7 @@ def _counting_policy(payload: Mapping[str, Any]) -> CountingPolicy:
     _exact_keys(
         payload,
         required={"max_counted_elements"},
-        optional={"repetition_limit_per_key", "quotas"},
+        optional={"repetition_limit_per_key", "quotas", "source_rule_id"},
         context="counting policy",
     )
     maximum = payload["max_counted_elements"]
@@ -110,6 +110,7 @@ def _counting_policy(payload: Mapping[str, Any]) -> CountingPolicy:
         repetition_limit_per_key=_integer(
             payload.get("repetition_limit_per_key", 1), "counting.repetition_limit_per_key"
         ),
+        source_rule_id=_optional_string(payload.get("source_rule_id"), "counting.source_rule_id"),
         quotas=tuple(
             _counting_quota(item)
             for item in _mapping_sequence(payload.get("quotas", ()), "counting.quotas")
@@ -121,12 +122,13 @@ def _counting_quota(payload: Mapping[str, Any]) -> CountingQuota:
     _exact_keys(
         payload,
         required={"group"},
-        optional={"minimum_counted", "maximum_counted"},
+        optional={"minimum_counted", "maximum_counted", "source_rule_id"},
         context="counting quota",
     )
     maximum = payload.get("maximum_counted")
     return CountingQuota(
         group=_string(payload["group"], "quota.group"),
+        source_rule_id=_optional_string(payload.get("source_rule_id"), "quota.source_rule_id"),
         minimum_counted=_integer(payload.get("minimum_counted", 0), "quota.minimum_counted"),
         maximum_counted=(
             None if maximum is None else _integer(maximum, "quota.maximum_counted")

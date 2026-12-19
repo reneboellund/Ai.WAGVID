@@ -49,6 +49,8 @@ def evaluate_validated_apparatus_promotion(
         blockers.append("rulepack-readiness-id-mismatch")
     if rulepack_readiness.manifest_sha256 is None:
         blockers.append("rulepack-manifest-digest-missing")
+    elif rulepack_readiness.manifest_sha256 != binding.rulepack_digest:
+        blockers.append("rulepack-manifest-digest-mismatch")
     normalized = tuple(sorted(set(blockers)))
     return ValidatedApparatusPromotionDecision(
         base=base,
