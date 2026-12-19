@@ -86,6 +86,12 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 WAGVID_OBJECT_ROOT = Path(os.environ.get("WAGVID_OBJECT_ROOT", BASE_DIR / "media"))
+WAGVID_RULEPACK_MANIFEST = Path(os.environ.get(
+    "WAGVID_RULEPACK_MANIFEST", BASE_DIR / "rules" / "rulepack-manifest.release-candidate.yaml"
+))
+WAGVID_RULE_REGISTRY = Path(os.environ.get(
+    "WAGVID_RULE_REGISTRY", BASE_DIR / "rules" / "registry.yaml"
+))
 WAGVID_MEDIA_WORK_ROOT = Path(os.environ.get("WAGVID_MEDIA_WORK_ROOT", BASE_DIR / "media-worker"))
 WAGVID_PREPARE_UPLOADS = os.environ.get("WAGVID_PREPARE_UPLOADS", "1") == "1"
 WAGVID_OBJECT_SIGNING_SECRET = os.environ.get("WAGVID_OBJECT_SIGNING_SECRET", SECRET_KEY)

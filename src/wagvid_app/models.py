@@ -1311,6 +1311,8 @@ class EvidenceAnnotationRevision(models.Model):
         ROUTINE = "routine", "Routine"
         PHASE = "phase", "Fase"
         ELEMENT = "element", "Element"
+        CONNECTION = "connection", "Forbindelse"
+        ADJUSTMENT = "adjustment", "Regulering af D-score"
         CONTACT = "contact", "Kontakt"
         LANDING = "landing", "Landing"
         DEDUCTION = "deduction", "Fradrag"

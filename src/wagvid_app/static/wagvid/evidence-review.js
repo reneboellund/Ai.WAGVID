@@ -2,6 +2,18 @@
   const root = document.querySelector("[data-evidence-workspace]");
   if (!root) return;
 
+  document.querySelectorAll("[data-annotation-form]").forEach((form) => {
+    const kind = form.querySelector("[name=kind]");
+    const updateFields = () => {
+      form.querySelectorAll("[data-annotation-kinds]").forEach((group) => {
+        group.hidden = !group.dataset.annotationKinds.split(" ").includes(kind.value);
+        group.querySelectorAll("input,select").forEach((field) => { field.disabled = group.hidden; });
+      });
+    };
+    kind.addEventListener("change", updateFields);
+    updateFields();
+  });
+
   const progress = document.querySelector("[data-media-progress]");
   if (progress) {
     const refresh = async () => {

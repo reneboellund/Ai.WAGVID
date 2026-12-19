@@ -289,7 +289,7 @@ def record_score_comparison_review(
     notes: str = "",
 ) -> ScoreComparisonReview:
     result = (
-        AnalysisResult.objects.select_for_update()
+        AnalysisResult.objects.select_for_update(of=("self", "analysis_job"))
         .select_related("analysis_job__organization", "analysis_job__media__routine")
         .get(pk=result_id)
     )
@@ -301,7 +301,7 @@ def record_score_comparison_review(
     membership = reviewer.wagvid_memberships.filter(
         organization=job.organization,
         active=True,
-        role__in=["reviewer", "organization-admin", "system-admin"],
+        role__in=["reviewer", "domain-reviewer", "organization-admin", "system-admin"],
     ).exists()
     if not membership:
         raise PermissionError("Reviewer role is required")

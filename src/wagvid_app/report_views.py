@@ -11,7 +11,8 @@ from django.views.decorators.http import require_POST
 from .models import AnalysisDeliverable, AnalysisJob, CompetitionBatchRun, Event
 from .pipeline_artifacts import publish_pipeline_artifact
 from .reporting import generate_score_verification, plan_event_analysis, publish_structured_report
-from .views import active_organization
+from .reviewed_scoring import freeze_reviewed_dscore, reconstruct_scores
+from .views import _can_review, active_organization
 
 
 @login_required
@@ -35,7 +36,37 @@ def report_detail(request, report_id):
     if not organization:
         return HttpResponseForbidden()
     report = get_object_or_404(organization.analysis_deliverables.select_related("gymnast", "event", "analysis_job", "generated_by"), pk=report_id)
-    return render(request, "wagvid/report_detail.html", {"organization": organization, "report": report, "pretty_payload": json.dumps(report.payload, indent=2, ensure_ascii=False)})
+    payload, origin = report.payload, report.provenance.get("origin")
+    dscore = payload if report.kind == AnalysisDeliverable.Kind.DSCORE_LEDGER else None
+    deductions = payload if report.kind == AnalysisDeliverable.Kind.DEDUCTION_LEDGER else None
+    evidence = report.provenance.get("evidence")
+    if report.kind == AnalysisDeliverable.Kind.SCORE_VERIFICATION:
+        ledger = payload.get("score_ledger", {})
+        if ledger.get("origin") == "reviewed-evidence":
+            origin = "reviewed-evidence"
+            dscore, deductions = ledger.get("dscore"), ledger.get("deductions")
+            evidence = ledger.get("evidence")
+    linked = None
+    if origin == "reviewed-evidence" and report.kind == AnalysisDeliverable.Kind.DSCORE_LEDGER:
+        linked = report.analysis_job.deliverables.filter(
+            kind=AnalysisDeliverable.Kind.DEDUCTION_LEDGER, provenance__origin=origin,
+            provenance__evidence_digest=report.provenance["evidence_digest"],
+        ).first()
+        if linked:
+            deductions = linked.payload
+    can_freeze = (
+        origin == "reviewed-evidence" and report.kind == AnalysisDeliverable.Kind.DSCORE_LEDGER
+        and not hasattr(report.analysis_job, "result") and dscore.get("resolved_score") is not None
+        and not dscore.get("ambiguities") and not dscore.get("evaluation_blockers")
+        and (not deductions or deductions.get("fully_resolved"))
+        and _can_review(request, organization)
+    )
+    return render(request, "wagvid/report_detail.html", {
+        "organization": organization, "report": report, "origin": origin, "dscore": dscore,
+        "deductions": deductions, "linked": linked, "evidence": evidence, "can_freeze": can_freeze,
+        "pretty_payload": json.dumps(report.payload, indent=2, ensure_ascii=False),
+        "pretty_provenance": json.dumps(report.provenance, indent=2, ensure_ascii=False),
+    })
 
 
 @login_required
@@ -49,6 +80,48 @@ def report_json(request, report_id):
     response["ETag"] = f'"{report.payload_digest}"'
     response["Cache-Control"] = "private, no-store"
     return response
+
+
+@login_required
+@require_POST
+def reviewed_scores(request, job_id):
+    organization = active_organization(request)
+    if not organization or not _can_review(request, organization):
+        return HttpResponseForbidden()
+    job = get_object_or_404(organization.analysis_jobs, pk=job_id)
+    try:
+        ledgers = reconstruct_scores(job=job, actor=request.user)
+    except (PermissionError, TypeError, ValueError) as error:
+        messages.error(request, str(error))
+    except OSError:
+        messages.error(request, "Tidslinjen er ikke tilgængelig. Kontrollér videolageret.")
+    else:
+        return redirect("report-detail", report_id=ledgers.dscore.pk)
+    return redirect("analysis-review", job_id=job_id)
+
+
+@login_required
+@require_POST
+def reviewed_dscore_freeze(request, report_id):
+    organization = active_organization(request)
+    if not organization or not _can_review(request, organization):
+        return HttpResponseForbidden()
+    report = get_object_or_404(
+        organization.analysis_deliverables, pk=report_id, kind=AnalysisDeliverable.Kind.DSCORE_LEDGER,
+        provenance__origin="reviewed-evidence", analysis_job__organization=organization,
+    )
+    try:
+        frozen = freeze_reviewed_dscore(
+            job=report.analysis_job, actor=request.user, expected_digest=report.provenance["evidence_digest"],
+        )
+    except (PermissionError, TypeError, ValueError) as error:
+        messages.error(request, str(error))
+    except OSError:
+        messages.error(request, "Kildens tidslinje kunne ikke læses.")
+    else:
+        messages.success(request, "D-scoren og dens evidens er låst i en delrapport.")
+        return redirect("report-detail", report_id=frozen.pk)
+    return redirect("analysis-review", job_id=report.analysis_job_id)
 
 
 @login_required

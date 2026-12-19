@@ -6,7 +6,18 @@ from django.db import transaction
 from django.db.models import Max
 
 from .media_timeline_store import load_media_timeline
-from .models import AnalysisJob, EvidenceAnnotationRevision, Membership
+from .models import AnalysisJob, EvidenceAnnotationRevision, ExternalMediaReference, Membership
+
+
+def media_calibration(media):
+    """Retain known camera identity without inferring any geometric capability."""
+    cameras = set(ExternalMediaReference.objects.filter(
+        organization_id=media.organization_id, routine_id=media.routine_id, sha256=media.sha256,
+        media_asset=media,
+    ).exclude(camera_id="").values_list("camera_id", flat=True))
+    if media.device_id:
+        cameras.add(str(media.device_id))
+    return {"camera_ids": sorted(cameras), "status": "unavailable", "capabilities": []}
 
 
 def _require_annotator(actor, organization) -> None:
@@ -41,6 +52,10 @@ def create_annotation_revision(
 ) -> EvidenceAnnotationRevision:
     job = AnalysisJob.objects.select_for_update().select_related("organization", "media").get(pk=job.pk)
     _require_annotator(actor, job.organization)
+    if job.media.organization_id != job.organization_id:
+        raise ValueError("Video og analyse tilhører forskellige organisationer.")
+    if job.scope == "media-review" and job.state != AnalysisJob.State.NEEDS_REVIEW:
+        raise ValueError("Åbn videoen til review før redigering.")
     if kind not in EvidenceAnnotationRevision.Kind.values or state not in EvidenceAnnotationRevision.State.values:
         raise ValueError("annotation kind/state is invalid")
     if state in {EvidenceAnnotationRevision.State.ACCEPTED, EvidenceAnnotationRevision.State.REJECTED}:
@@ -85,7 +100,7 @@ def create_annotation_revision(
         end_timestamp_ticks=end.best_effort_timestamp,
         time_base_numerator=canonical.time_base.numerator,
         time_base_denominator=canonical.time_base.denominator,
-        calibration=calibration or {},
+        calibration=calibration if calibration is not None else media_calibration(job.media),
         attributes=attributes or {},
         rule_reference=rule_reference.strip(),
         comment=comment.strip(),
@@ -114,7 +129,10 @@ def _require_annotation_reviewer(actor, organization) -> None:
         raise PermissionError("annotation reviewer role is required")
 
 
-def revise_annotation(*, annotation, actor, state: str, label: str = "", comment: str = ""):
+def revise_annotation(
+    *, annotation, actor, state: str, label: str = "", comment: str = "",
+    attributes: dict | None = None, rule_reference: str | None = None,
+):
     return create_annotation_revision(
         job=annotation.analysis_job,
         actor=actor,
@@ -125,8 +143,8 @@ def revise_annotation(*, annotation, actor, state: str, label: str = "", comment
         state=state,
         parent=annotation,
         calibration=annotation.calibration,
-        attributes=annotation.attributes,
-        rule_reference=annotation.rule_reference,
+        attributes=annotation.attributes if attributes is None else attributes,
+        rule_reference=annotation.rule_reference if rule_reference is None else rule_reference,
         comment=comment,
     )
 

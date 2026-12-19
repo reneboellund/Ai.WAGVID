@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from django.db import transaction
@@ -64,11 +65,12 @@ def publish_pipeline_artifact(
     actor,
     payload: dict,
     upstream_digests: tuple[str, ...] = (),
+    evidence_snapshot: dict | None = None,
 ) -> AnalysisDeliverable:
     """Validate, provenance-bind and persist one idempotent pipeline artifact."""
 
     job = (
-        AnalysisJob.objects.select_for_update()
+        AnalysisJob.objects.select_for_update(of=("self",))
         .select_related("organization", "media__gymnast", "media__routine__event")
         .get(pk=job.pk)
     )
@@ -82,22 +84,43 @@ def publish_pipeline_artifact(
     _validate(payload, definition.schema_file)
 
     routine = job.media.routine
+    if job.organization_id != job.media.organization_id or (
+        routine and (routine.organization_id != job.organization_id or routine.gymnast_id != job.media.gymnast_id)
+    ):
+        raise ValueError("artifact source does not match the analysis workspace")
+    if payload.get("rulepack_id", job.rulepack_id) != job.rulepack_id:
+        raise ValueError("artifact rulepack differs from the analysis job")
+    if payload.get("source_sha256", job.media.sha256) != job.media.sha256:
+        raise ValueError("artifact source digest differs from the analysis video")
     payload_apparatus = payload.get("apparatus")
     if definition.apparatus and payload_apparatus != definition.apparatus:
         raise ValueError("artifact apparatus does not match its schema")
     if routine and payload_apparatus and routine.apparatus != payload_apparatus:
         raise ValueError("artifact apparatus does not match the analysis routine")
 
-    normalized_upstream = tuple(sorted(set(upstream_digests)))
-    if any(len(value) != 64 or value.lower() != value for value in normalized_upstream):
+    if any(not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value)
+           for value in upstream_digests):
         raise ValueError("upstream digests must be lowercase SHA-256 values")
+    normalized_upstream = tuple(sorted(set(upstream_digests)))
+    origin = "reviewed-evidence" if evidence_snapshot is not None else "import"
+    if evidence_snapshot is not None and canonical_digest(evidence_snapshot) not in normalized_upstream:
+        raise ValueError("evidence snapshot digest must be bound to the artifact")
     payload_digest = canonical_digest(payload)
     existing = AnalysisDeliverable.objects.filter(
         organization=job.organization,
         analysis_job=job,
         schema_id=schema_id,
         payload_digest=payload_digest,
-    ).first()
+    )
+    if evidence_snapshot is not None:
+        existing = existing.filter(
+            provenance__origin=origin, provenance__evidence_digest=canonical_digest(evidence_snapshot)
+        )
+    else:
+        existing = existing.exclude(provenance__origin="reviewed-evidence") | existing.filter(
+            provenance__origin__isnull=True
+        )
+    existing = existing.first()
     if existing:
         if existing.provenance.get("upstream_digests", []) != list(normalized_upstream):
             raise ValueError("identical payload is already bound to different upstream artifacts")
@@ -115,6 +138,11 @@ def publish_pipeline_artifact(
         payload=payload,
         payload_digest=payload_digest,
         provenance={
+            "origin": origin,
+            **({
+                "evidence": evidence_snapshot,
+                "evidence_digest": canonical_digest(evidence_snapshot),
+            } if evidence_snapshot is not None else {}),
             "media_sha256": job.media.sha256,
             "rulepack_id": job.rulepack_id,
             "model_profile": job.model_profile,

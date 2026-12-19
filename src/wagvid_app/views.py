@@ -51,6 +51,7 @@ from .models import (
     UpgradeJournal,
 )
 from .operations import InvalidStateTransition, cancel_analysis, record_score_comparison_review
+from .reviewed_scoring import scoring_context
 from .runtime import runtime_probes
 from .secret_refs import SecretReferenceError
 from .services import dashboard_status
@@ -499,6 +500,14 @@ def analysis_review(request, job_id):
     result = getattr(job, "result", None)
     deductions = result.deductions.prefetch_related("decisions__reviewer") if result else []
     annotations = job.annotation_revisions.select_related("created_by", "parent").all()
+    current = latest_annotations(job)
+    can_annotate = request.user.wagvid_memberships.filter(
+        organization=organization, active=True, role__in=[
+            Membership.Role.SYSTEM_ADMIN, Membership.Role.ORGANIZATION_ADMIN,
+            Membership.Role.REVIEWER, Membership.Role.DOMAIN_REVIEWER,
+            Membership.Role.ANNOTATOR, Membership.Role.RESEARCHER,
+        ]
+    ).exists() and (job.scope != MEDIA_SCOPE or job.state == AnalysisJob.State.NEEDS_REVIEW)
     return render(
         request,
         "wagvid/analysis_review.html",
@@ -508,7 +517,9 @@ def analysis_review(request, job_id):
             "result": result,
             "deductions": deductions,
             "annotations": annotations,
-            "latest_ids": {item.id for item in latest_annotations(job)},
+            "latest_ids": {item.id for item in current},
+            "can_annotate": can_annotate,
+            "scoring": scoring_context(job, current),
             "can_review": _can_review(request, organization),
             "annotation_kinds": EvidenceAnnotationRevision.Kind.choices,
             "media_job": job.model_profile == MEDIA_PROFILE and job.scope == MEDIA_SCOPE,

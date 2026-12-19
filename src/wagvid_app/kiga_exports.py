@@ -23,6 +23,7 @@ def export_kiga_routine(routine: Routine) -> dict:
         AnalysisJob.objects.filter(
             organization=routine.organization, media__routine=routine,
             media__organization=routine.organization, media__gymnast=routine.gymnast,
+            result__proposed_final_score__isnull=False,
             result__state__in=[
                 AnalysisResult.State.HUMAN_CONFIRMED,
                 AnalysisResult.State.PANEL_CONFIRMED,
@@ -45,9 +46,9 @@ def export_kiga_routine(routine: Routine) -> dict:
             if routine.official_frozen_at
             else None,
             "difference": (
-                _number(result.proposed_final_score - routine.official_final_score)
+                _number(result.proposed_final_score - official.final_score)
                 if result.proposed_final_score is not None
-                and routine.official_final_score is not None
+                and official.final_score is not None
                 else None
             ),
         }

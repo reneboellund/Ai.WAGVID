@@ -56,7 +56,7 @@ def _validate(payload: dict, filename: str):
 
 @transaction.atomic
 def generate_score_verification(*, job, actor) -> AnalysisDeliverable:
-    job = AnalysisJob.objects.select_for_update().select_related("organization", "media__gymnast", "media__routine__event", "result").get(pk=job.pk)
+    job = AnalysisJob.objects.select_for_update(of=("self",)).select_related("organization", "media__gymnast", "media__routine__event", "result").get(pk=job.pk)
     _require_reporter(actor, job.organization)
     result = getattr(job, "result", None)
     if not result or result.state != AnalysisResult.State.FROZEN or not result.frozen_at:

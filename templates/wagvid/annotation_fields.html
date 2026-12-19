@@ -1,0 +1,53 @@
+{% if not item or item.kind == "element" %}
+<div class="field-group" data-annotation-kinds="element">
+  <label>Elementkoder fra regelpakken
+    <input name="element_ids" value="{{ item.attributes.element_ids|join:', ' }}" placeholder="Adskil mulige alternativer med komma">
+  </label>
+</div>
+{% endif %}
+{% if not item or item.kind == "connection" %}
+<div class="filter-grid" data-annotation-kinds="connection">
+  <label class="field-group">Første element
+    <select name="left_revision_id">
+      <option value="">Vælg godkendt revision</option>
+      {% for target in scoring.targets %}{% if target.kind == "element" %}
+      <option value="{{ target.pk }}" {% if item.attributes.left_revision_id == target.pk|stringformat:"s" %}selected{% endif %}>{{ target.label }} · {{ target.start_frame_index }}–{{ target.end_frame_index }} · r{{ target.revision }}</option>
+      {% endif %}{% endfor %}
+    </select>
+  </label>
+  <label class="field-group">Andet element
+    <select name="right_revision_id">
+      <option value="">Vælg godkendt revision</option>
+      {% for target in scoring.targets %}{% if target.kind == "element" %}
+      <option value="{{ target.pk }}" {% if item.attributes.right_revision_id == target.pk|stringformat:"s" %}selected{% endif %}>{{ target.label }} · {{ target.start_frame_index }}–{{ target.end_frame_index }} · r{{ target.revision }}</option>
+      {% endif %}{% endfor %}
+    </select>
+  </label>
+  <label class="field-group">Kontinuitet
+    <select name="continuity">
+      <option value="">Ikke vurderet</option>
+      <option value="continuous" {% if item.attributes.continuity == "continuous" %}selected{% endif %}>Sammenhængende</option>
+      <option value="interrupted" {% if item.attributes.continuity == "interrupted" %}selected{% endif %}>Afbrudt</option>
+    </select>
+  </label>
+</div>
+{% endif %}
+{% if not item or item.kind == "adjustment" or item.kind == "deduction" %}
+<div class="field-group" data-annotation-kinds="adjustment deduction">
+  <label>Regelkode fra regelpakken<input name="rule_id" value="{{ item.attributes.rule_id }}" maxlength="160"></label>
+</div>
+{% endif %}
+{% if not item or item.kind == "deduction" %}
+<div class="filter-grid" data-annotation-kinds="deduction">
+  <label class="field-group">Sværhedsgradens kode<input name="severity_id" maxlength="160" value="{{ item.attributes.severity_id }}"></label>
+  <label class="field-group">Vurderet evidenskvalitet (0–1000)<input type="number" min="0" max="1000" name="evidence_quality_milli" value="{{ item.attributes.evidence_quality_milli|default_if_none:'' }}"></label>
+  <label class="field-group">Fradraget gælder
+    <select name="scope_revision_id">
+      <option value="">Øvelsen eller en procedure</option>
+      {% for target in scoring.targets %}
+      <option value="{{ target.pk }}" {% if item.attributes.scope_revision_id == target.pk|stringformat:"s" %}selected{% endif %}>{{ target.label }} · {{ target.start_frame_index }}–{{ target.end_frame_index }} · r{{ target.revision }}</option>
+      {% endfor %}
+    </select>
+  </label>
+</div>
+{% endif %}

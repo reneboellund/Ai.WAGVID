@@ -12,7 +12,7 @@ from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from .annotation_operations import latest_annotations
+from .annotation_operations import _require_annotation_reviewer, latest_annotations
 from .ingest import VIDEO_EXTENSIONS, import_review_video
 from .media_processing import MEDIA_PROFILE, MEDIA_SCOPE, queue_media_review
 from .models import (
@@ -175,4 +175,33 @@ def complete_media_review(request, job_id):
         object_id=str(job.pk), metadata={"revisions": [str(item.pk) for item in latest]},
     )
     messages.success(request, "Videoreview er afsluttet.")
+    return redirect("analysis-review", job_id=job.pk)
+
+
+@login_required
+@require_POST
+@transaction.atomic
+def reopen_media_review(request, job_id):
+    organization = active_organization(request)
+    if not organization:
+        return HttpResponseForbidden()
+    try:
+        _require_annotation_reviewer(request.user, organization)
+    except PermissionError:
+        return HttpResponseForbidden()
+    job = get_object_or_404(
+        AnalysisJob.objects.select_for_update(), organization=organization, pk=job_id,
+        scope=MEDIA_SCOPE, model_profile=MEDIA_PROFILE,
+    )
+    if job.state != AnalysisJob.State.COMPLETED or hasattr(job, "result"):
+        messages.error(request, "Kun afsluttede videoreviews uden låst resultat kan genåbnes.")
+    else:
+        job.state = AnalysisJob.State.NEEDS_REVIEW
+        job.review_reason = "media-ready"
+        job.save(update_fields=["state", "review_reason", "updated_at"])
+        organization.audit_events.create(
+            actor=request.user, action="analysis.media-review-reopened", object_type="analysis-job",
+            object_id=str(job.pk),
+        )
+        messages.success(request, "Videoreview er genåbnet. Tidligere revisioner er bevaret.")
     return redirect("analysis-review", job_id=job.pk)
