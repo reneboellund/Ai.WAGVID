@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import F, Max, Q
 from django.utils import timezone
 
@@ -11,6 +11,7 @@ from .models import (
     AnalysisProgressEvent,
     AnalysisResult,
     Gymnast,
+    MaintenanceState,
     MediaAsset,
     Organization,
     ScoreComparisonReview,
@@ -115,20 +116,35 @@ def checkpoint_upload(session_id: UUID, received_bytes: int) -> UploadSession:
 
 
 @transaction.atomic
-def lease_next_analysis(worker: WorkerNode, *, lease_seconds: int = 300) -> AnalysisJob | None:
+def lease_next_analysis(
+    worker: WorkerNode,
+    *,
+    lease_seconds: int = 300,
+    model_profiles: tuple[str, ...] | None = None,
+    scope: str | None = None,
+) -> AnalysisJob | None:
+    if lease_seconds < 1:
+        raise ValueError("lease duration must be positive")
+    if MaintenanceState.objects.filter(pk=1, active=True).exists():
+        return None
+    if not WorkerNode.objects.filter(pk=worker.pk, state=WorkerNode.State.ONLINE).exists():
+        return None
     now = timezone.now()
-    job = (
-        AnalysisJob.objects.select_for_update()
-        .filter(
-            Q(state=AnalysisJob.State.QUEUED)
-            | Q(state=AnalysisJob.State.RUNNING, lease_expires_at__lt=now)
-        )
-        .order_by("created_at")
-        .first()
+    candidates = AnalysisJob.objects.select_for_update(
+        skip_locked=connection.features.has_select_for_update_skip_locked
+    ).filter(
+        Q(state=AnalysisJob.State.QUEUED)
+        | Q(state=AnalysisJob.State.RUNNING, lease_expires_at__lte=now)
     )
+    if model_profiles is not None:
+        candidates = candidates.filter(model_profile__in=model_profiles)
+    if scope is not None:
+        candidates = candidates.filter(scope=scope)
+    job = candidates.order_by("created_at", "pk").first()
     if not job:
         return None
     job.state = AnalysisJob.State.RUNNING
+    job.progress_percent = 0
     job.leased_by = worker
     job.lease_expires_at = now + timedelta(seconds=lease_seconds)
     job.attempts = F("attempts") + 1
@@ -136,6 +152,7 @@ def lease_next_analysis(worker: WorkerNode, *, lease_seconds: int = 300) -> Anal
         update_fields=[
             "state",
             "leased_by",
+            "progress_percent",
             "lease_expires_at",
             "attempts",
             "updated_at",
@@ -145,15 +162,25 @@ def lease_next_analysis(worker: WorkerNode, *, lease_seconds: int = 300) -> Anal
     return job
 
 
+def require_active_lease(job: AnalysisJob, worker: WorkerNode, attempt: int | None = None):
+    if job.state != AnalysisJob.State.RUNNING or job.leased_by_id != worker.id:
+        raise InvalidStateTransition("Worker does not own this active analysis")
+    if attempt is not None and job.attempts != attempt:
+        raise InvalidStateTransition("Worker does not own this analysis attempt")
+    if not job.lease_expires_at or job.lease_expires_at <= timezone.now():
+        raise InvalidStateTransition("Analysis lease has expired")
+
+
 @transaction.atomic
-def extend_analysis_lease(job_id: UUID, worker: WorkerNode, *, lease_seconds: int = 300) -> None:
-    updated = AnalysisJob.objects.filter(
-        pk=job_id,
-        leased_by=worker,
-        state=AnalysisJob.State.RUNNING,
-    ).update(lease_expires_at=timezone.now() + timedelta(seconds=lease_seconds))
-    if updated != 1:
-        raise InvalidStateTransition("Worker does not own this active lease")
+def extend_analysis_lease(
+    job_id: UUID, worker: WorkerNode, *, lease_seconds: int = 300, attempt: int | None = None,
+) -> None:
+    if lease_seconds < 1:
+        raise ValueError("lease duration must be positive")
+    job = AnalysisJob.objects.select_for_update().get(pk=job_id)
+    require_active_lease(job, worker, attempt)
+    job.lease_expires_at = timezone.now() + timedelta(seconds=lease_seconds)
+    job.save(update_fields=["lease_expires_at", "updated_at"])
 
 
 @transaction.atomic
@@ -164,16 +191,14 @@ def report_analysis_progress(
     stage: str,
     progress_percent: int,
     message: str = "",
+    attempt: int | None = None,
 ) -> AnalysisProgressEvent:
     if not stage or len(stage) > 80:
         raise ValueError("stage is required and must be at most 80 characters")
     if not 0 <= progress_percent <= 100:
         raise ValueError("progress_percent must be between 0 and 100")
     job = AnalysisJob.objects.select_for_update().get(pk=job_id)
-    if job.state != AnalysisJob.State.RUNNING or job.leased_by_id != worker.id:
-        raise InvalidStateTransition("Worker does not own this active analysis")
-    if not job.lease_expires_at or job.lease_expires_at <= timezone.now():
-        raise InvalidStateTransition("Analysis lease has expired")
+    require_active_lease(job, worker, attempt)
     if progress_percent < job.progress_percent:
         raise ValueError("analysis progress cannot move backwards")
     sequence = job.progress_events.aggregate(latest=Max("sequence"))["latest"] or 0
@@ -198,10 +223,10 @@ def fail_analysis(
     error_code: str,
     retryable: bool,
     max_attempts: int = 3,
+    attempt: int | None = None,
 ) -> AnalysisJob:
     job = AnalysisJob.objects.select_for_update().get(pk=job_id)
-    if job.state != AnalysisJob.State.RUNNING or job.leased_by_id != worker.id:
-        raise InvalidStateTransition("Worker does not own this active analysis")
+    require_active_lease(job, worker, attempt)
     can_retry = retryable and job.attempts < max_attempts
     job.state = (
         AnalysisJob.State.FAILED_RETRYABLE if can_retry else AnalysisJob.State.FAILED_TERMINAL

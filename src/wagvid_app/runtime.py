@@ -1,8 +1,10 @@
 from dataclasses import dataclass
+from datetime import timedelta
 from shutil import disk_usage
 
 from django.conf import settings
 from django.db import connection
+from django.utils import timezone
 
 from .models import AnalysisJob, SystemAlert, WorkerNode
 
@@ -30,7 +32,10 @@ def probe_object_storage() -> RuntimeProbe:
 
 
 def probe_workers() -> RuntimeProbe:
-    online = WorkerNode.objects.filter(state=WorkerNode.State.ONLINE).count()
+    online = WorkerNode.objects.filter(
+        state=WorkerNode.State.ONLINE,
+        last_heartbeat_at__gte=timezone.now() - timedelta(minutes=5),
+    ).count()
     waiting = AnalysisJob.objects.filter(state=AnalysisJob.State.QUEUED).count()
     status = "ok" if online or not waiting else "degraded"
     return RuntimeProbe("workers", status, f"{online} online, {waiting} queued")

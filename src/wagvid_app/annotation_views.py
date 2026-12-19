@@ -30,6 +30,8 @@ def annotation_create(request, job_id):
             rule_reference=request.POST.get("rule_reference", ""),
             comment=request.POST.get("comment", ""),
         )
+    except FileNotFoundError:
+        messages.error(request, "Videoens tidslinje er endnu ikke klar til annotation.")
     except (PermissionError, TypeError, ValueError) as error:
         messages.error(request, str(error))
     else:
@@ -56,6 +58,8 @@ def annotation_revise(request, annotation_id):
             label=request.POST.get("label", ""),
             comment=request.POST.get("comment", ""),
         )
+    except FileNotFoundError:
+        messages.error(request, "Videoens tidslinje er endnu ikke klar til annotation.")
     except (PermissionError, TypeError, ValueError) as error:
         messages.error(request, str(error))
     else:

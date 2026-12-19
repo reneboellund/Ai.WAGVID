@@ -24,6 +24,7 @@ from .device_operations import (
     poll_device_commands,
     update_device_heartbeat,
 )
+from .media_processing import queue_media_review
 from .models import (
     Device,
     DeviceCommand,
@@ -278,7 +279,7 @@ def upload_open(request: HttpRequest) -> JsonResponse:
             idempotency_key=str(payload["idempotency_key"]),
             local_filename=filename,
             expected_bytes=expected_bytes,
-            expected_sha256=str(payload["expected_sha256"]),
+            expected_sha256=str(payload["expected_sha256"]).lower(),
             gymnast=gymnast,
             kind=str(payload["kind"]),
             recorded_at=recorded_at,
@@ -393,4 +394,6 @@ def upload_finalize(request: HttpRequest, upload_id: UUID) -> JsonResponse:
         object_id=str(media.id),
         metadata={"device_id": str(device.id), "capture_id": str(session.capture_id)},
     )
+    if settings.WAGVID_PREPARE_UPLOADS:
+        queue_media_review(media)
     return JsonResponse({"media_id": str(media.id), "state": session.state}, status=201)

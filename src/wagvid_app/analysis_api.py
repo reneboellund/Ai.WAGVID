@@ -7,18 +7,16 @@ from django.views.decorators.http import require_GET, require_POST
 
 from .models import MediaAsset, Membership
 from .operations import queue_analysis
+from .organization_context import active_organization
 
 
 def _active_organization(request: HttpRequest):
-    memberships = Membership.objects.filter(
-        user=request.user, active=True, organization__active=True
-    ).select_related("organization")
     organization_slug = request.headers.get("X-WAGVID-Organization")
-    membership = (
-        memberships.filter(organization__slug=organization_slug).first()
-        if organization_slug
-        else memberships.first()
-    )
+    if not organization_slug:
+        return active_organization(request)
+    membership = Membership.objects.filter(
+        user=request.user, active=True, organization__active=True, organization__slug=organization_slug
+    ).select_related("organization").first()
     return membership.organization if membership else None
 
 

@@ -43,6 +43,8 @@ def create_annotation_revision(
     _require_annotator(actor, job.organization)
     if kind not in EvidenceAnnotationRevision.Kind.values or state not in EvidenceAnnotationRevision.State.values:
         raise ValueError("annotation kind/state is invalid")
+    if state in {EvidenceAnnotationRevision.State.ACCEPTED, EvidenceAnnotationRevision.State.REJECTED}:
+        _require_annotation_reviewer(actor, job.organization)
     if not label.strip():
         raise ValueError("annotation label is required")
     canonical = timeline or load_media_timeline(job.media)
@@ -52,7 +54,13 @@ def create_annotation_revision(
         raise ValueError("annotation frame interval is invalid")
     if parent and (parent.organization_id != job.organization_id or parent.analysis_job_id != job.id):
         raise ValueError("annotation parent belongs to another job or organization")
+    if parent and (parent.source_sha256 != job.media.sha256 or parent.timeline_digest != canonical.digest):
+        raise ValueError("annotation revision must use the original canonical timeline")
     root = (parent.parent or parent) if parent else None
+    if parent:
+        latest = root.revisions.order_by("-revision").first() or root
+        if latest.pk != parent.pk:
+            raise ValueError("only the latest annotation revision can be revised")
     revision = 1 if root is None else (root.revisions.aggregate(value=Max("revision"))["value"] or 1) + 1
     start = canonical.frames[start_frame_index]
     end = canonical.frames[end_frame_index]
@@ -103,12 +111,6 @@ def _require_annotation_reviewer(actor, organization) -> None:
 
 
 def revise_annotation(*, annotation, actor, state: str, label: str = "", comment: str = ""):
-    if state in {EvidenceAnnotationRevision.State.ACCEPTED, EvidenceAnnotationRevision.State.REJECTED}:
-        _require_annotation_reviewer(actor, annotation.organization)
-    root = annotation.parent or annotation
-    latest = root.revisions.order_by("-revision").first() or root
-    if latest.id != annotation.id:
-        raise ValueError("only the latest annotation revision can be revised")
     return create_annotation_revision(
         job=annotation.analysis_job,
         actor=actor,
@@ -117,7 +119,7 @@ def revise_annotation(*, annotation, actor, state: str, label: str = "", comment
         start_frame_index=annotation.start_frame_index,
         end_frame_index=annotation.end_frame_index,
         state=state,
-        parent=root,
+        parent=annotation,
         calibration=annotation.calibration,
         attributes=annotation.attributes,
         rule_reference=annotation.rule_reference,

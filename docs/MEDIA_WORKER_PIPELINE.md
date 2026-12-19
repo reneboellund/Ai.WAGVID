@@ -2,6 +2,30 @@
 
 Ai.WAGVID media preparation is content-addressed, VFR-safe and fail-closed. Ordinary CI uses fake command runners; it does not run FFprobe/FFmpeg against real video.
 
+## Django worker
+
+Apply the additive 0023 migration with the regular Django migration process.
+Install FFprobe and FFmpeg with libx264 on the worker host, then run
+`python manage.py run_media_worker --name review-1` against the same database
+and object root as the web service. Use `--once` to process at most one matching
+job. Paths and timeouts are configurable with `--ffprobe`, `--ffmpeg` and
+`--timeout-seconds`.
+
+A completed device upload queues one `media-review-v1` job by default.
+Set `WAGVID_PREPARE_UPLOADS=0` to opt out. The worker claims only that profile
+and the `media-review` scope. It stops claiming during maintenance or drain.
+Each attempt checks the source digest and size before launching either tool.
+The default work directory is `media-worker/`. Set `WAGVID_MEDIA_WORK_ROOT`
+to a private, persistent path with sufficient room for retained processing sets.
+Keep this path out of web serving. A retry can reuse a verified manifest from a
+previous attempt. A failed partial run stays isolated from the next attempt.
+
+After publication, the organization-scoped object store holds the probe,
+manifest, proxy and canonical timeline. The MediaPreparation record links their
+receipts and source diagnostics. The job enters review with reason `media-ready`.
+This stage produces no model predictions or score. A worker holding an old lease
+cannot finish, renew or fail a job after reassignment.
+
 ## Processing identity
 
 The worker first hashes the exact staged source file. `processing_id` is derived from source SHA-256, source size and proxy-profile digest, so changing source bytes or normalization policy creates a different processing directory. A verified matching set is reused idempotently; a corrupt verified output is rejected rather than silently regenerated under the same identity.

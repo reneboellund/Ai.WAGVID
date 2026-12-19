@@ -1,4 +1,5 @@
 import os
+import secrets
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -85,7 +86,11 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 WAGVID_OBJECT_ROOT = Path(os.environ.get("WAGVID_OBJECT_ROOT", BASE_DIR / "media"))
+WAGVID_MEDIA_WORK_ROOT = Path(os.environ.get("WAGVID_MEDIA_WORK_ROOT", BASE_DIR / "media-worker"))
+WAGVID_PREPARE_UPLOADS = os.environ.get("WAGVID_PREPARE_UPLOADS", "1") == "1"
 WAGVID_OBJECT_SIGNING_SECRET = os.environ.get("WAGVID_OBJECT_SIGNING_SECRET", SECRET_KEY)
+if DEBUG and WAGVID_OBJECT_SIGNING_SECRET == "unsafe-development-only":
+    WAGVID_OBJECT_SIGNING_SECRET = secrets.token_urlsafe(32)
 WAGVID_OBJECT_GRANT_TTL_SECONDS = int(os.environ.get("WAGVID_OBJECT_GRANT_TTL_SECONDS", "300"))
 WAGVID_MIN_FREE_BYTES = int(os.environ.get("WAGVID_MIN_FREE_BYTES", str(5 * 1024**3)))
 WAGVID_MAX_UPLOAD_BYTES = int(os.environ.get("WAGVID_MAX_UPLOAD_BYTES", str(20 * 1024**3)))

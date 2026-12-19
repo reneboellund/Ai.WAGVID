@@ -119,6 +119,8 @@ def persist_media_timeline(
         ffprobe_payload, source_sha256=media.sha256, stream_index=stream_index
     )
     content = timeline_manifest_bytes(timeline)
+    if len(content) > _MAX_MANIFEST_BYTES:
+        raise ObjectIntegrityError("canonical timeline manifest exceeds safety limit")
     digest = hashlib.sha256(content).hexdigest()
     (store or LocalObjectStore()).put_verified(
         timeline_object_key(media),

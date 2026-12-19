@@ -451,6 +451,29 @@ class MediaAsset(TimestampedModel):
     recorded_at = models.DateTimeField()
 
 
+class MediaPreparation(models.Model):
+    """A verified derived video and timeline, scoped to one source and encoding profile."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    media = models.ForeignKey(MediaAsset, on_delete=models.PROTECT, related_name="preparations")
+    source_sha256 = models.CharField(max_length=64)
+    profile_digest = models.CharField(max_length=64)
+    timeline_digest = models.CharField(max_length=64)
+    proxy_key = models.CharField(max_length=700)
+    proxy_sha256 = models.CharField(max_length=64)
+    publication = models.JSONField()
+    diagnostics = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["media", "source_sha256", "profile_digest"],
+                name="unique_source_preparation",
+            )
+        ]
+
+
 class StorageConnection(TimestampedModel):
     class Provider(models.TextChoices):
         WASABI = "wasabi", "Wasabi"

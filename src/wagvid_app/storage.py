@@ -1,5 +1,6 @@
 import hashlib
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
@@ -50,20 +51,37 @@ class LocalObjectStore:
             if existing.size == expected_size and existing.sha256 == expected_sha256:
                 return existing
             raise ObjectIntegrityError("Immutable object key already contains different content")
-        temporary = destination.with_suffix(destination.suffix + ".partial")
         digest = hashlib.sha256()
         size = 0
-        with temporary.open("wb") as target:
-            while chunk := source.read(1024 * 1024):
-                digest.update(chunk)
-                size += len(chunk)
-                target.write(chunk)
-        actual_sha256 = digest.hexdigest()
-        if size != expected_size or actual_sha256 != expected_sha256:
-            temporary.unlink(missing_ok=True)
-            raise ObjectIntegrityError("Uploaded object does not match size/checksum")
-        os.replace(temporary, destination)
-        return StoredObject(key=key, size=size, sha256=actual_sha256)
+        # Competing workers must never share a partial file or replace a published object.
+        with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+            temporary = Path(staging) / "upload.partial"
+            with temporary.open("xb") as target:
+                while chunk := source.read(1024 * 1024):
+                    digest.update(chunk)
+                    size += len(chunk)
+                    target.write(chunk)
+            if size != expected_size or digest.hexdigest() != expected_sha256:
+                raise ObjectIntegrityError("Uploaded object does not match size/checksum")
+            return self._publish_verified(temporary, key, size, expected_sha256)
+
+    def _publish_verified(self, temporary: Path, key: str, size: int, sha256: str) -> StoredObject:
+        destination = self._io_path(self._path(key))
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(temporary, destination)
+        except FileExistsError:
+            existing = self.inspect(key)
+            if existing.size != size or existing.sha256 != sha256:
+                raise ObjectIntegrityError("Immutable object key already contains different content")
+            return existing
+        return StoredObject(key=key, size=size, sha256=sha256)
+
+    def local_path(self, key: str) -> Path:
+        path = self._io_path(self._path(key))
+        if not path.is_file():
+            raise FileNotFoundError(key)
+        return path
 
     def exists(self, key: str) -> bool:
         return self._io_path(self._path(key)).is_file()
@@ -80,10 +98,7 @@ class LocalObjectStore:
         return StoredObject(key, size, digest.hexdigest())
 
     def open_read(self, key: str) -> BinaryIO:
-        path = self._io_path(self._path(key))
-        if not path.is_file():
-            raise FileNotFoundError(key)
-        return path.open("rb")
+        return self.local_path(key).open("rb")
 
     def append_chunk(self, key: str, source: BinaryIO, *, offset: int, max_bytes: int) -> int:
         destination = self._io_path(self._path(key))
@@ -110,7 +125,11 @@ class LocalObjectStore:
     ) -> StoredObject:
         partial = self._io_path(self._path(partial_key))
         if not partial.is_file():
-            raise FileNotFoundError(partial_key)
+            # A previous finalize may have published the file before its database commit.
+            existing = self.inspect(final_key)
+            if existing.size != expected_size or existing.sha256 != expected_sha256:
+                raise ObjectIntegrityError("Existing object does not match size/checksum")
+            return existing
         digest = hashlib.sha256()
         size = 0
         with partial.open("rb") as source:
@@ -120,13 +139,6 @@ class LocalObjectStore:
         actual_sha256 = digest.hexdigest()
         if size != expected_size or actual_sha256 != expected_sha256:
             raise ObjectIntegrityError("Partial upload does not match size/checksum")
-        final = self._io_path(self._path(final_key))
-        final.parent.mkdir(parents=True, exist_ok=True)
-        if final.exists():
-            existing = self.inspect(final_key)
-            if existing.size != expected_size or existing.sha256 != expected_sha256:
-                raise ObjectIntegrityError("Immutable object key already contains different content")
-            partial.unlink(missing_ok=True)
-            return existing
-        os.replace(partial, final)
-        return StoredObject(final_key, size, actual_sha256)
+        stored = self._publish_verified(partial, final_key, size, actual_sha256)
+        partial.unlink(missing_ok=True)
+        return stored

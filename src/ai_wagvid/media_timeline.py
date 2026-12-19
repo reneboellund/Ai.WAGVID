@@ -145,12 +145,13 @@ def parse_ffprobe_frames(
         best = item.get("best_effort_timestamp", item.get("pts"))
         if best is None:
             raise ValueError(f"frame {index} has no recoverable timestamp")
+        duration = item.get("duration", item.get("pkt_duration"))
         frames.append(FrameTimestamp(
             index,
             int(item["pts"]) if item.get("pts") is not None else None,
             int(item["pkt_dts"]) if item.get("pkt_dts") is not None else None,
             int(best),
-            int(item["duration"]) if item.get("duration") is not None else None,
+            int(duration) if duration is not None else None,
             bool(int(item.get("key_frame", 0))),
         ))
     return build_timeline(

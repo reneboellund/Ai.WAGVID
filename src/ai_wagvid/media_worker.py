@@ -24,6 +24,10 @@ class MediaWorkerError(RuntimeError):
     pass
 
 
+class SourceMismatch(MediaWorkerError):
+    """The staged object no longer matches the registered media."""
+
+
 class MediaStage(StrEnum):
     PLANNED = "planned"
     PROBING = "probing"
@@ -199,9 +203,13 @@ def ffprobe_frames_command(tools: WorkerTools, source: Path) -> list[str]:
         "-select_streams", "v:0",
         "-show_frames",
         "-show_entries",
-        "stream=index,codec_type,time_base:"
-        "frame=stream_index,pts,pkt_dts,best_effort_timestamp,duration,key_frame,"
-        "best_effort_timestamp_time,pts_time,pkt_duration_time",
+        (
+            "stream=index,codec_type,time_base,codec_name,width,height,bit_rate,pix_fmt,"
+            "avg_frame_rate,r_frame_rate,duration,start_time:stream_side_data=rotation:"
+            "format=format_name,duration,size,bit_rate,start_time:"
+            "frame=stream_index,pts,pkt_dts,best_effort_timestamp,duration,pkt_duration,key_frame,"
+            "best_effort_timestamp_time,pts_time,pkt_duration_time"
+        ),
         "-of", "json",
         str(source),
     ]
@@ -459,7 +467,15 @@ def load_verified_manifest(path: Path) -> ProcessingManifest | None:
 
 
 def verify_existing_manifest(directory: Path, manifest: ProcessingManifest) -> bool:
-    if manifest.schema != "ai.wagvid.media-processing.v1":
+    if (
+        manifest.schema != "ai.wagvid.media-processing.v1"
+        or manifest.processing_id != processing_id(manifest.source, manifest.proxy_profile)
+        or manifest.proxy.source_sha256 != manifest.source.sha256
+        or manifest.proxy.profile_digest != manifest.proxy_profile.digest
+        or manifest.proxy.profile_id != manifest.proxy_profile.profile_id
+        or manifest.probe_artifact != "frame-timeline.json"
+        or manifest.proxy.relative_path != "review-proxy.mp4"
+    ):
         return False
     probe_path = directory / manifest.probe_artifact
     proxy_path = directory / manifest.proxy.relative_path
@@ -482,6 +498,8 @@ def process_media(
     tools: WorkerTools | None = None,
     profile: ProxyProfile | None = None,
     now: datetime | None = None,
+    expected_sha256: str | None = None,
+    expected_size: int | None = None,
 ) -> ProcessingManifest:
     tools = tools or WorkerTools()
     profile = profile or ProxyProfile()
@@ -489,6 +507,10 @@ def process_media(
     if current.tzinfo is None or current.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     source = inspect_source(source_path)
+    if expected_sha256 is not None and source.sha256 != expected_sha256:
+        raise SourceMismatch("Source SHA-256 differs from the verified upload")
+    if expected_size is not None and source.size_bytes != expected_size:
+        raise SourceMismatch("Source size differs from the verified upload")
     pid = processing_id(source, profile)
     directory = _safe_processing_root(work_root, pid)
     manifest_path = directory / "manifest.json"

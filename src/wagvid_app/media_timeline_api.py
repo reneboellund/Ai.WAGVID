@@ -11,23 +11,20 @@ from django.views.decorators.http import require_GET
 
 from .media_timeline_store import load_media_timeline
 from .models import MediaAsset
+from .organization_context import active_organization
 from .storage import ObjectIntegrityError
 
 
 @login_required
 @require_GET
 def media_timeline(request, media_id):
-    membership = (
-        request.user.wagvid_memberships.filter(active=True, organization__active=True)
-        .select_related("organization")
-        .first()
-    )
-    if not membership:
+    organization = active_organization(request)
+    if not organization:
         return JsonResponse({"error": "no-active-organization"}, status=403)
     media = get_object_or_404(
         MediaAsset,
         pk=media_id,
-        organization=membership.organization,
+        organization=organization,
         state=MediaAsset.State.STORED,
     )
     try:
